@@ -1,0 +1,827 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CestaGestão — Apresentação da Plataforma</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --ink: #0f172a;
+        --muted: #475569;
+        --line: #e2e8f0;
+        --emerald: #059669;
+        --emerald-dark: #047857;
+        --emerald-soft: #ecfdf5;
+        --amber-soft: #fffbeb;
+        --amber: #b45309;
+        --rose-soft: #fff1f2;
+        --rose: #be123c;
+        --radius: 18px;
+        --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px rgba(15, 23, 42, 0.05);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        color: var(--ink);
+        background-color: var(--bg);
+        background-image: radial-gradient(
+          ellipse 85% 40% at 50% -8%,
+          rgba(16, 185, 129, 0.12),
+          transparent 65%
+        );
+        line-height: 1.55;
+      }
+
+      h1, h2, h3, .display {
+        font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .container {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 0 20px;
+      }
+
+      /* Header */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: rgba(255, 255, 255, 0.88);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .topbar-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        height: 64px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 800;
+        font-size: 16px;
+      }
+
+      .brand-icon {
+        width: 36px;
+        height: 36px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, #10b981, #047857);
+        display: grid;
+        place-items: center;
+        color: #fff;
+        box-shadow: 0 4px 12px rgba(5, 150, 105, 0.25);
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .nav-links a:hover {
+        color: var(--emerald);
+      }
+
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border-radius: 12px;
+        padding: 10px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        border: 1px solid transparent;
+        cursor: pointer;
+        transition: 0.16s ease;
+      }
+
+      .btn-primary {
+        background: var(--emerald);
+        color: #fff;
+        box-shadow: 0 4px 14px rgba(5, 150, 105, 0.24);
+      }
+
+      .btn-primary:hover {
+        background: var(--emerald-dark);
+        transform: translateY(-1px);
+      }
+
+      .btn-outline {
+        background: #fff;
+        color: var(--ink);
+        border-color: var(--line);
+      }
+
+      .btn-outline:hover {
+        background: #f1f5f9;
+      }
+
+      /* Hero */
+      .hero {
+        padding: 52px 0 42px;
+      }
+
+      .hero-grid {
+        display: grid;
+        grid-template-columns: 1.15fr 0.85fr;
+        gap: 32px;
+        align-items: center;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: var(--emerald-soft);
+        color: var(--emerald-dark);
+        font-size: 12px;
+        font-weight: 700;
+        border: 1px solid rgba(5, 150, 105, 0.2);
+      }
+
+      .hero h1 {
+        margin-top: 16px;
+        font-size: clamp(28px, 4vw, 44px);
+        line-height: 1.12;
+      }
+
+      .hero h1 span {
+        color: var(--emerald);
+      }
+
+      .hero-sub {
+        margin-top: 14px;
+        color: var(--muted);
+        font-size: 16px;
+        max-width: 56ch;
+      }
+
+      .hero-cta {
+        margin-top: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
+      .badges-row {
+        margin-top: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .mini-badge {
+        font-size: 12px;
+        font-weight: 600;
+        color: #334155;
+        background: #fff;
+        border: 1px solid var(--line);
+        padding: 6px 11px;
+        border-radius: 10px;
+      }
+
+      /* Mockup Card */
+      .mockup {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 24px;
+        padding: 20px;
+        box-shadow: var(--shadow);
+      }
+
+      .mockup-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding-bottom: 12px;
+        border-bottom: 1px solid #f1f5f9;
+        margin-bottom: 14px;
+      }
+
+      .mockup-kpis {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .mk-card {
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px;
+        background: #fcfdfd;
+      }
+
+      .mk-card.accent {
+        border-color: rgba(5, 150, 105, 0.28);
+        background: linear-gradient(155deg, #ffffff, #ecfdf5);
+      }
+
+      .mk-lbl {
+        font-size: 11px;
+        color: #64748b;
+        font-weight: 600;
+      }
+
+      .mk-val {
+        margin-top: 4px;
+        font-size: 19px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .mk-list {
+        margin-top: 12px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 12px;
+      }
+
+      .mk-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        padding: 7px 0;
+        border-bottom: 1px solid #f1f5f9;
+      }
+
+      .mk-row:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+      }
+
+      /* Sections */
+      section {
+        padding: 36px 0;
+      }
+
+      .section-head {
+        margin-bottom: 22px;
+      }
+
+      .section-kicker {
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--emerald);
+      }
+
+      .section-head h2 {
+        margin-top: 4px;
+        font-size: clamp(22px, 3vw, 30px);
+      }
+
+      .section-head p {
+        margin: 6px 0 0;
+        color: var(--muted);
+        font-size: 14px;
+        max-width: 66ch;
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 18px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 18px;
+      }
+
+      .grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 20px;
+        box-shadow: var(--shadow);
+      }
+
+      .card.before {
+        background: #fffaf9;
+        border-color: #fecdd3;
+      }
+
+      .card.after {
+        background: linear-gradient(180deg, #ffffff, #f0fdf8);
+        border-color: #a7f3d0;
+      }
+
+      .card h3 {
+        font-size: 16px;
+        margin-bottom: 8px;
+      }
+
+      .card p, .card li {
+        font-size: 13.5px;
+        color: var(--muted);
+      }
+
+      .clean-list {
+        margin: 10px 0 0;
+        padding-left: 18px;
+      }
+
+      .clean-list li {
+        margin-bottom: 7px;
+      }
+
+      .step-num {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        background: var(--emerald-soft);
+        color: var(--emerald-dark);
+        font-weight: 800;
+        font-size: 14px;
+        display: grid;
+        place-items: center;
+        margin-bottom: 12px;
+      }
+
+      .tag {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        margin-bottom: 10px;
+      }
+
+      .tag-green { background: var(--emerald-soft); color: var(--emerald-dark); }
+      .tag-amber { background: var(--amber-soft); color: var(--amber); }
+      .tag-rose { background: var(--rose-soft); color: var(--rose); }
+
+      /* Interactive Demo Checklist */
+      .demo-box {
+        background: #0f172a;
+        color: #f8fafc;
+        border-radius: 24px;
+        padding: 28px;
+        box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22);
+      }
+
+      .demo-box p {
+        color: #cbd5e1;
+      }
+
+      .checklist {
+        margin-top: 18px;
+        display: grid;
+        gap: 10px;
+      }
+
+      .check-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        cursor: pointer;
+        transition: 0.15s ease;
+      }
+
+      .check-item:hover {
+        background: rgba(255, 255, 255, 0.1);
+      }
+
+      .check-item.done {
+        border-color: rgba(16, 185, 129, 0.6);
+        background: rgba(16, 185, 129, 0.14);
+      }
+
+      .check-box {
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        border: 2px solid #64748b;
+        flex-shrink: 0;
+        margin-top: 2px;
+        display: grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 800;
+      }
+
+      .check-item.done .check-box {
+        background: #10b981;
+        border-color: #10b981;
+        color: #052e16;
+      }
+
+      .footer {
+        padding: 28px 0 48px;
+        text-align: center;
+        font-size: 12px;
+        color: #64748b;
+      }
+
+      @media (max-width: 900px) {
+        .hero-grid, .grid-2, .grid-3, .grid-4 {
+          grid-template-columns: 1fr;
+        }
+        .nav-links {
+          display: none;
+        }
+      }
+
+      @media print {
+        .topbar, .no-print {
+          display: none !important;
+        }
+        body {
+          background: #fff;
+        }
+        .card, .mockup, .demo-box {
+          box-shadow: none;
+          break-inside: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a href="#topo" class="brand">
+          <span class="brand-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 11h14l-1.5 8.5a2 2 0 0 1-2 1.5h-7a2 2 0 0 1-2-1.5L5 11Z" />
+              <path d="M8 11l4-6 4 6" />
+            </svg>
+          </span>
+          <span>CestaGestão</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Navegação da apresentação">
+          <a href="#solucao">Antes vs. Depois</a>
+          <a href="#fluxo">Como Funciona</a>
+          <a href="#modulos">Módulos</a>
+          <a href="#seguranca">Custo Zero</a>
+          <a href="#roteiro">Roteiro Demo</a>
+        </nav>
+
+        <div class="top-actions">
+          <button type="button" class="btn btn-outline" onclick="window.print()">
+            Salvar PDF
+          </button>
+          <a
+            href="https://tazin9.github.io/ze-projeto/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-primary"
+          >
+            Abrir Modo Demo
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="topo">
+      <!-- HERO -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div>
+            <span class="pill">Apresentação Oficial · Gestão de Cestas Básicas e Variedades</span>
+            <h1>
+              Do caderno de papel para o <span>lucro real no celular</span> — sem mensalidade.
+            </h1>
+            <p class="hero-sub">
+              O <strong>CestaGestão</strong> transforma as anotações manuais de vendas e compras em controle automático de estoque, custo médio, montagem de cestas básicas, fiado e fechamento mensal — com todos os dados salvos no seu próprio Google Drive.
+            </p>
+
+            <div class="hero-cta">
+              <a
+                href="https://tazin9.github.io/ze-projeto/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-primary"
+              >
+                Testar App Interativo (Modo Demo)
+              </a>
+              <a href="#roteiro" class="btn btn-outline">
+                Ver Roteiro da Apresentação
+              </a>
+            </div>
+
+            <div class="badges-row">
+              <span class="mini-badge">Celular (PWA) + Computador</span>
+              <span class="mini-badge">Leitura de Foto com IA</span>
+              <span class="mini-badge">Baixa Automática de Cestas</span>
+              <span class="mini-badge">100% no seu Google Sheets</span>
+            </div>
+          </div>
+
+          <aside class="mockup" aria-label="Prévia dos indicadores do sistema">
+            <div class="mockup-head">
+              <strong style="font-size: 13px;">Visão em Tempo Real</strong>
+              <span class="tag tag-green" style="margin: 0;">Exemplo de Painel</span>
+            </div>
+            <div class="mockup-kpis">
+              <div class="mk-card">
+                <div class="mk-lbl">Faturamento (Mês)</div>
+                <div class="mk-val">R$ 9.300,80</div>
+              </div>
+              <div class="mk-card accent">
+                <div class="mk-lbl">Lucro Líquido Real</div>
+                <div class="mk-val" style="color: var(--emerald-dark);">R$ 2.845,40</div>
+              </div>
+              <div class="mk-card">
+                <div class="mk-lbl">Fiado a Receber</div>
+                <div class="mk-val" style="color: var(--amber);">R$ 640,80</div>
+              </div>
+              <div class="mk-card">
+                <div class="mk-lbl">Cestas Montáveis (M)</div>
+                <div class="mk-val">5 cestas</div>
+              </div>
+            </div>
+            <div class="mk-list">
+              <div class="mk-lbl" style="margin-bottom: 6px;">Top Rentabilidade por Item</div>
+              <div class="mk-row">
+                <span><strong>Cesta Básica Família (M)</strong></span>
+                <span style="color: var(--emerald-dark); font-weight: 700;">+ R$ 1.142,00</span>
+              </div>
+              <div class="mk-row">
+                <span><strong>Cesta Super Completa (G)</strong></span>
+                <span style="color: var(--emerald-dark); font-weight: 700;">+ R$ 784,50</span>
+              </div>
+              <div class="mk-row">
+                <span><strong>Arroz Tipo 1 (5kg)</strong></span>
+                <span style="color: var(--emerald-dark); font-weight: 700;">+ R$ 310,40</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ANTES VS DEPOIS -->
+      <section id="solucao">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">O Problema Resolvido</span>
+            <h2>Por que sair apenas do caderno manual?</h2>
+            <p>O cliente não precisa mudar a forma como anota no balcão — o sistema se adapta à rotina dele e organiza os números automaticamente.</p>
+          </div>
+
+          <div class="grid-2">
+            <div class="card before">
+              <span class="tag tag-rose">Antes (Só no papel)</span>
+              <h3>Difícil enxergar o lucro real</h3>
+              <ul class="clean-list">
+                <li>Anotações soltas de vendas, compras e fiados fáceis de perder.</li>
+                <li>Quando o preço do arroz ou óleo sobe, não fica claro quanto a cesta realmente lucrou.</li>
+                <li>Baixa de estoque manual: só percebe que faltou um item quando vai montar a cesta.</li>
+                <li>Cobrança de fiado e prazos (30/60/90 dias) dependem de memória ou folha riscada.</li>
+              </ul>
+            </div>
+
+            <div class="card after">
+              <span class="tag tag-green">Agora (Com o CestaGestão)</span>
+              <h3>Controle visual sem burocracia</h3>
+              <ul class="clean-list">
+                <li><strong>Foto da anotação → dados prontos:</strong> a IA lê itens, preços e datas para você só revisar e confirmar.</li>
+                <li><strong>Custo médio ponderado automático:</strong> cada compra atualiza o custo real sem alterar o lucro histórico.</li>
+                <li><strong>Kits inteligentes:</strong> vendeu uma cesta? Os ingredientes já são descontados do estoque na hora.</li>
+                <li><strong>Fiado organizado:</strong> parcelas em 30/60/90 dias, pagamento parcial e lembrete em 1 clique no WhatsApp.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- COMO FUNCIONA -->
+      <section id="fluxo">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Fluxo Diário</span>
+            <h2>Simples em 4 passos no dia a dia</h2>
+            <p>Pensado para ser usado direto do celular entre uma entrega e outra, sem telas complicadas.</p>
+          </div>
+
+          <div class="grid-4">
+            <div class="card">
+              <div class="step-num">1</div>
+              <h3>Envie a Foto ou Digite</h3>
+              <p>Tire foto da anotação manual de venda ou nota de compra — ou lance rapidamente direto na tela.</p>
+            </div>
+            <div class="card">
+              <div class="step-num">2</div>
+              <h3>Revise &amp; Defina Prazo</h3>
+              <p>Confira os itens (cadastre um item novo em 1 clique se precisar) e escolha 1x a 12x com prazos de 30/60/90 dias.</p>
+            </div>
+            <div class="card">
+              <div class="step-num">3</div>
+              <h3>Estoque &amp; Lucro na Hora</h3>
+              <p>Compras recalculam o custo médio; vendas dão baixa nos produtos e ingredientes das cestas.</p>
+            </div>
+            <div class="card">
+              <div class="step-num">4</div>
+              <h3>Salvo no Google Drive</h3>
+              <p>Tudo gravado na planilha Google Sheets e foto arquivada automaticamente na pasta Comprovantes.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MÓDULOS -->
+      <section id="modulos">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Módulos da Plataforma</span>
+            <h2>Tudo o que o sistema entrega hoje</h2>
+            <p>Interface minimalista com acesso rápido pela barra inferior no celular e menu completo lateral.</p>
+          </div>
+
+          <div class="grid-3">
+            <div class="card">
+              <span class="tag tag-green">Visão Geral</span>
+              <h3>Início &amp; Sazonalidade</h3>
+              <p>Filtros rápidos (Hoje, Semana, Mês e Outros), gráfico de vendas vs. lucro por mês e menus sanfona clicáveis com detalhes de lucro, fiados e reposição.</p>
+            </div>
+
+            <div class="card">
+              <span class="tag tag-green">Entrada Híbrida</span>
+              <h3>Lançar Nota / Venda</h3>
+              <p>Leitura por foto com IA, cadastro rápido de produto novo na hora, barra inferior fixa com Total e Lucro Estimado, além de prazos automáticos em 30/60/90 dias.</p>
+            </div>
+
+            <div class="card">
+              <span class="tag tag-green">Estoque Inteligente</span>
+              <h3>Produtos &amp; Cestas (Kits)</h3>
+              <p>Mostra custo médio, último preço pago, margem unitária e quantas cestas inteiras ainda podem ser montadas com o estoque atual.</p>
+            </div>
+
+            <div class="card">
+              <span class="tag tag-amber">Contas a Receber</span>
+              <h3>Controle de Fiado</h3>
+              <p>Parcelas vencidas, a vencer e quitadas, registro de pagamento parcial ou total e botão <strong>Lembrar no WhatsApp</strong> com mensagem pronta.</p>
+            </div>
+
+            <div class="card">
+              <span class="tag tag-green">Inteligência</span>
+              <h3>Resumos &amp; Comparações</h3>
+              <p>Destaques do período (mais vendido, maior lucro, maior margem, melhor cliente), comparação entre meses, comparação entre cestas/produtos e clique nas formas de pagamento.</p>
+            </div>
+
+            <div class="card">
+              <span class="tag tag-green">Relacionamento &amp; Contábil</span>
+              <h3>Clientes, Fornecedores &amp; Fechamento</h3>
+              <p>Ranking de quem gera mais dinheiro e de quem você compra mais, histórico completo ao clicar e exportação em <strong>CSV (Excel)</strong> e <strong>PDF imprimível</strong>.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SEGURANÇA E CUSTO ZERO -->
+      <section id="seguranca">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Arquitetura &amp; Privacidade</span>
+            <h2>Custo zero de servidor, dados 100% seus</h2>
+          </div>
+
+          <div class="grid-3">
+            <div class="card">
+              <h3>Sem Mensalidade</h3>
+              <p>Front-end hospedado gratuitamente no GitHub Pages (instalável como aplicativo no celular Android/iPhone) e backend gratuito no Google Apps Script.</p>
+            </div>
+            <div class="card">
+              <h3>Planilha Aberta p/ Você</h3>
+              <p>O banco de dados é uma planilha Google Sheets organizada em 8 abas dentro da sua pasta do Google Drive — você tem acesso total sempre que quiser.</p>
+            </div>
+            <div class="card">
+              <h3>Acesso Protegido por PIN</h3>
+              <p>Em produção, o app exige PIN pessoal antes de ler ou gravar qualquer dado e mantém a chave da IA oculta no servidor do Google.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ROTEIRO DA DEMONSTRAÇÃO -->
+      <section id="roteiro">
+        <div class="container">
+          <div class="demo-box">
+            <span class="tag tag-green">Roteiro Guiado para Apresentar ao Cliente</span>
+            <h2 style="margin-top: 6px; font-size: 24px;">Checklist ao vivo no Modo Demo</h2>
+            <p style="margin-top: 6px; font-size: 14px;">
+              Clique em cada etapa conforme for mostrando no app ao lado do cliente:
+            </p>
+
+            <div class="checklist" id="demo-checklist">
+              <div class="check-item" onclick="this.classList.toggle('done')">
+                <div class="check-box">✓</div>
+                <div>
+                  <strong>1. Início — Mostrar Faturamento, Lucro e Sazonalidade</strong>
+                  <div style="font-size: 12.5px; color: #cbd5e1;">Troque o filtro de período e abra uma sanfona clicando em um produto para mostrar a caixa de detalhes.</div>
+                </div>
+              </div>
+
+              <div class="check-item" onclick="this.classList.toggle('done')">
+                <div class="check-box">✓</div>
+                <div>
+                  <strong>2. Estoque &amp; Cestas — Mostrar Cestas Montáveis</strong>
+                  <div style="font-size: 12.5px; color: #cbd5e1;">Abra a aba Cestas / Kits e mostre o custo calculado pelos ingredientes e o selo “Monta X”.</div>
+                </div>
+              </div>
+
+              <div class="check-item" onclick="this.classList.toggle('done')">
+                <div class="check-box">✓</div>
+                <div>
+                  <strong>3. Lançar — Simular Leitura de Foto com IA</strong>
+                  <div style="font-size: 12.5px; color: #cbd5e1;">Clique em “Simular Foto Demo”, mostre a criação rápida de item novo e os prazos automáticos 30/60 dias antes de salvar.</div>
+                </div>
+              </div>
+
+              <div class="check-item" onclick="this.classList.toggle('done')">
+                <div class="check-box">✓</div>
+                <div>
+                  <strong>4. Fiado — Pagamento Parcial &amp; WhatsApp</strong>
+                  <div style="font-size: 12.5px; color: #cbd5e1;">Mostre os filtros de atrasados/em aberto, o registro de pagamento parcial e o botão de lembrete pronto no WhatsApp.</div>
+                </div>
+              </div>
+
+              <div class="check-item" onclick="this.classList.toggle('done')">
+                <div class="check-box">✓</div>
+                <div>
+                  <strong>5. Resumos, Clientes &amp; Fechamento CSV/PDF</strong>
+                  <div style="font-size: 12.5px; color: #cbd5e1;">Mostre o comparativo entre meses, clique numa forma de pagamento para ver os clientes e abra o relatório PDF no Histórico.</div>
+                </div>
+              </div>
+            </div>
+
+            <div style="margin-top: 22px; display: flex; flex-wrap: wrap; gap: 12px;" class="no-print">
+              <a
+                href="https://tazin9.github.io/ze-projeto/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-primary"
+              >
+                Abrir Modo Demo Agora →
+              </a>
+              <button type="button" class="btn btn-outline" onclick="window.print()">
+                Imprimir / Gerar PDF desta Apresentação
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container">
+        CestaGestão · Sistema Minimalista de Gestão de Cestas Básicas e Variedades
+      </div>
+    </footer>
+  </body>
+</html>
