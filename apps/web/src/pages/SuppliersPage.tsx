@@ -115,11 +115,11 @@ export function SuppliersPage() {
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
               <tr>
-                <th className="px-4 py-3 font-semibold">Fornecedor</th>
-                <th className="px-4 py-3 font-semibold">Compras</th>
-                <th className="px-4 py-3 font-semibold">Ticket Médio</th>
-                <th className="px-4 py-3 font-semibold">Total Comprado</th>
-                <th className="px-4 py-3 font-semibold text-right">Última Compra</th>
+                <th className="px-3 py-3 font-semibold sm:px-4">Fornecedor</th>
+                <th className="px-3 py-3 text-center font-semibold sm:px-4 sm:text-left">Compras</th>
+                <th className="hidden px-4 py-3 font-semibold sm:table-cell">Ticket Médio</th>
+                <th className="px-3 py-3 text-right font-semibold sm:px-4 sm:text-left">Total Comprado</th>
+                <th className="hidden px-4 py-3 text-right font-semibold sm:table-cell">Última Compra</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -129,17 +129,19 @@ export function SuppliersPage() {
                   onClick={() => setSelectedSupplier(sup)}
                   className="cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/40"
                 >
-                  <td className="px-4 py-3 font-semibold text-slate-900 dark:text-slate-100">
+                  <td className="px-3 py-3 font-semibold text-slate-900 sm:px-4 dark:text-slate-100">
                     {sup.name}
                   </td>
-                  <td className="px-4 py-3 tabular-nums">{sup.purchaseCount}x</td>
-                  <td className="px-4 py-3 tabular-nums">
+                  <td className="px-3 py-3 text-center whitespace-nowrap tabular-nums sm:px-4 sm:text-left">
+                    {sup.purchaseCount}x
+                  </td>
+                  <td className="hidden px-4 py-3 tabular-nums sm:table-cell">
                     {formatCurrency(sup.avgTicket)}
                   </td>
-                  <td className="px-4 py-3 font-bold tabular-nums text-slate-900 dark:text-slate-50">
+                  <td className="px-3 py-3 text-right font-bold whitespace-nowrap tabular-nums text-slate-900 sm:px-4 sm:text-left dark:text-slate-50">
                     {formatCurrency(sup.totalPurchased)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-500">
+                  <td className="hidden px-4 py-3 text-right tabular-nums text-slate-500 sm:table-cell">
                     {formatDateBR(sup.lastPurchaseDate)}
                   </td>
                 </tr>

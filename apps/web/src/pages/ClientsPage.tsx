@@ -132,12 +132,12 @@ export function ClientsPage() {
           <table className="w-full text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
               <tr>
-                <th className="px-4 py-3 font-semibold">Cliente</th>
-                <th className="px-4 py-3 font-semibold">Compras</th>
-                <th className="px-4 py-3 font-semibold">Total Gasto</th>
-                <th className="px-4 py-3 font-semibold">Lucro Gerado</th>
-                <th className="px-4 py-3 font-semibold">Fiado Aberto</th>
-                <th className="px-4 py-3 font-semibold text-right">Última Compra</th>
+                <th className="px-3 py-3 font-semibold sm:px-4">Cliente</th>
+                <th className="hidden px-4 py-3 font-semibold sm:table-cell">Compras</th>
+                <th className="px-3 py-3 text-right font-semibold sm:px-4 sm:text-left">Total Gasto</th>
+                <th className="px-3 py-3 text-right font-semibold sm:px-4 sm:text-left">Lucro</th>
+                <th className="hidden px-4 py-3 font-semibold sm:table-cell">Fiado Aberto</th>
+                <th className="hidden px-4 py-3 text-right font-semibold sm:table-cell">Última Compra</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -147,24 +147,24 @@ export function ClientsPage() {
                   onClick={() => setSelectedClient(c)}
                   className="cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/40"
                 >
-                  <td className="px-4 py-3">
+                  <td className="px-3 py-3 sm:px-4">
                     <p className="font-semibold text-slate-900 dark:text-slate-100">
                       {c.name}
                     </p>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="hidden text-[11px] text-slate-500 sm:block">
                       {c.phone || 'Sem telefone'}
                     </p>
                   </td>
-                  <td className="px-4 py-3 tabular-nums">
+                  <td className="hidden px-4 py-3 tabular-nums sm:table-cell">
                     {c.salesCount}x · Ticket {formatCurrency(c.avgTicket)}
                   </td>
-                  <td className="px-4 py-3 font-bold tabular-nums">
+                  <td className="px-3 py-3 text-right font-bold whitespace-nowrap tabular-nums sm:px-4 sm:text-left">
                     {formatCurrency(c.totalSpent)}
                   </td>
-                  <td className="px-4 py-3 font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                  <td className="px-3 py-3 text-right font-semibold whitespace-nowrap tabular-nums text-emerald-700 sm:px-4 sm:text-left dark:text-emerald-400">
                     {formatCurrency(c.totalProfit)}
                   </td>
-                  <td className="px-4 py-3 tabular-nums">
+                  <td className="hidden px-4 py-3 tabular-nums sm:table-cell">
                     {c.openCredit > 0 ? (
                       <StatusBadge
                         label={formatCurrency(c.openCredit)}
@@ -174,7 +174,7 @@ export function ClientsPage() {
                       <span className="text-slate-400">Quitado</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-slate-500">
+                  <td className="hidden px-4 py-3 text-right tabular-nums text-slate-500 sm:table-cell">
                     {formatDateBR(c.lastPurchaseDate)}
                   </td>
                 </tr>

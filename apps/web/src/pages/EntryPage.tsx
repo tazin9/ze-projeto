@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateBasketCost, roundMoney } from '../lib/calculations';
-import { createId, formatCurrency, getTodayISO } from '../lib/formatters';
+import { createId, formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
 import type { EntryOrigin, PaymentMethod, Product } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -53,6 +53,8 @@ export function EntryPage() {
   const [partyName, setPartyName] = useState('');
   const [partyPhone, setPartyPhone] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
+  const [installmentCount, setInstallmentCount] = useState<number>(1);
+  const [possiblePaymentDate, setPossiblePaymentDate] = useState<string>('');
   const [initialPaid, setInitialPaid] = useState<number>(0);
   const [notes, setNotes] = useState('');
 
@@ -61,22 +63,7 @@ export function EntryPage() {
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [ocrDone, setOcrDone] = useState(false);
 
-  const [lines, setLines] = useState<DraftLine[]>(() => {
-    const firstBasket = snapshot.baskets[0];
-    if (firstBasket) {
-      return [
-        {
-          key: 'line_init',
-          tipo: 'cesta',
-          itemId: firstBasket.id,
-          itemNome: firstBasket.nome,
-          quantidade: 1,
-          valorUnitario: firstBasket.precoVenda,
-        },
-      ];
-    }
-    return [];
-  });
+  const [lines, setLines] = useState<DraftLine[]>([]);
 
   const [installments, setInstallments] = useState<DraftInstallment[]>([
     { key: 'inst_1', dataPrevista: getTodayISO(), valorPrevisto: 0 },
@@ -125,49 +112,7 @@ export function EntryPage() {
     setMode(nextMode);
     setOcrDone(false);
     setOcrError(null);
-    if (nextMode === 'compra') {
-      const p = activeProducts[0];
-      setLines(
-        p
-          ? [
-              {
-                key: `l_${Date.now()}`,
-                tipo: 'produto',
-                itemId: p.id,
-                itemNome: p.nome,
-                quantidade: 1,
-                valorUnitario: p.ultimoCusto || p.custoMedio,
-              },
-            ]
-          : []
-      );
-    } else {
-      const b = activeBaskets[0];
-      const p = activeProducts[0];
-      if (b) {
-        setLines([
-          {
-            key: `l_${Date.now()}`,
-            tipo: 'cesta',
-            itemId: b.id,
-            itemNome: b.nome,
-            quantidade: 1,
-            valorUnitario: b.precoVenda,
-          },
-        ]);
-      } else if (p) {
-        setLines([
-          {
-            key: `l_${Date.now()}`,
-            tipo: 'produto',
-            itemId: p.id,
-            itemNome: p.nome,
-            quantidade: 1,
-            valorUnitario: p.precoVenda,
-          },
-        ]);
-      }
-    }
+    setLines([]);
   }
 
   async function processPhotoFile(file: File) {
@@ -232,6 +177,8 @@ export function EntryPage() {
       }
 
       if (result.dueDates && result.dueDates.length > 0) {
+        setInstallmentCount(result.dueDates.length);
+        setPossiblePaymentDate(result.dueDates[0].date || '');
         setInstallments(
           result.dueDates.map((d, idx) => ({
             key: `inst_${idx}_${Date.now()}`,
@@ -288,6 +235,8 @@ export function EntryPage() {
         })
       );
       if (result.dueDates.length > 0) {
+        setInstallmentCount(result.dueDates.length);
+        setPossiblePaymentDate(result.dueDates[0].date || '');
         setInstallments(
           result.dueDates.map((d, idx) => ({
             key: `sim_i_${idx}`,
@@ -470,25 +419,49 @@ export function EntryPage() {
     ]);
   }
 
-  function splitEquallyInInstallments(count: number) {
-    const remaining = Math.max(0, roundMoney(totalAmount - initialPaid));
-    const each = roundMoney(remaining / count);
+  function buildSchedule(
+    count: number,
+    firstDateISO: string,
+    remainingAmount: number
+  ): DraftInstallment[] {
+    const safeCount = Math.max(1, count);
+    const each = roundMoney(remainingAmount / safeCount);
+    const baseDate = firstDateISO ? new Date(`${firstDateISO}T12:00:00`) : new Date();
     const next: DraftInstallment[] = [];
-    for (let i = 0; i < count; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() + (i + 1) * 15);
+    for (let i = 0; i < safeCount; i++) {
+      const d = new Date(baseDate.getTime());
+      d.setDate(d.getDate() + i * 30);
       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
         d.getDate()
       ).padStart(2, '0')}`;
       const val =
-        i === count - 1 ? roundMoney(remaining - each * (count - 1)) : each;
+        i === safeCount - 1
+          ? roundMoney(remainingAmount - each * (safeCount - 1))
+          : each;
       next.push({
-        key: `split_${i}_${Date.now()}`,
+        key: `sched_${i}_${Date.now()}`,
         dataPrevista: iso,
         valorPrevisto: Math.max(0, val),
       });
     }
-    setInstallments(next);
+    return next;
+  }
+
+  function syncScheduleFromInputs(
+    nextCount: number,
+    nextDueDate: string,
+    nextInitialPaid = initialPaid
+  ) {
+    const remaining = Math.max(0, roundMoney(totalAmount - nextInitialPaid));
+    setInstallments(buildSchedule(nextCount, nextDueDate, remaining));
+  }
+
+  function splitEquallyInInstallments(count: number) {
+    setInstallmentCount(count);
+    const remaining = Math.max(0, roundMoney(totalAmount - initialPaid));
+    setInstallments(
+      buildSchedule(count, possiblePaymentDate || getTodayISO(), remaining)
+    );
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -518,7 +491,7 @@ export function EntryPage() {
     } else {
       const isFiado = paymentMethod === 'fiado';
       const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
-      const cleanInstallments =
+      let cleanInstallments =
         isFiado && pending > 0.01
           ? installments
               .filter((inst) => inst.valorPrevisto > 0)
@@ -529,8 +502,24 @@ export function EntryPage() {
           : [];
 
       if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
-        cleanInstallments.push({ dataPrevista: date, valorPrevisto: pending });
+        cleanInstallments = buildSchedule(
+          installmentCount,
+          possiblePaymentDate || date,
+          pending
+        ).map((inst) => ({
+          dataPrevista: inst.dataPrevista,
+          valorPrevisto: inst.valorPrevisto,
+        }));
       }
+
+      const scheduleNoteParts: string[] = [];
+      if (installmentCount > 1) scheduleNoteParts.push(`${installmentCount}x`);
+      if (possiblePaymentDate) {
+        scheduleNoteParts.push(`Prev. pagto: ${formatDateBR(possiblePaymentDate)}`);
+      }
+      const combinedNotes = [notes.trim(), scheduleNoteParts.join(' · ')]
+        .filter(Boolean)
+        .join(' | ');
 
       await recordSale({
         data: date,
@@ -538,7 +527,7 @@ export function EntryPage() {
         clienteTelefone: partyPhone.trim(),
         formaPagamento: paymentMethod,
         valorPagoInicial: isFiado ? initialPaid : totalAmount,
-        observacao: notes.trim(),
+        observacao: combinedNotes,
         origem: origin,
         photoBase64: photo?.base64,
         photoMimeType: photo?.mimeType,
@@ -731,7 +720,13 @@ export function EntryPage() {
                   <select
                     id="entry-payment"
                     value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                    onChange={(e) => {
+                      const nextMethod = e.target.value as PaymentMethod;
+                      setPaymentMethod(nextMethod);
+                      if (nextMethod === 'fiado') {
+                        syncScheduleFromInputs(installmentCount, possiblePaymentDate);
+                      }
+                    }}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   >
                     <option value="pix">Pix</option>
@@ -739,6 +734,45 @@ export function EntryPage() {
                     <option value="cartao">Cartão</option>
                     <option value="fiado">Fiado (A prazo)</option>
                   </select>
+                </div>
+
+                <div>
+                  <label htmlFor="entry-installments" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Número de Vezes
+                  </label>
+                  <select
+                    id="entry-installments"
+                    value={installmentCount}
+                    onChange={(e) => {
+                      const nextCount = Number(e.target.value);
+                      setInstallmentCount(nextCount);
+                      syncScheduleFromInputs(nextCount, possiblePaymentDate);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    {Array.from({ length: 12 }, (_, idx) => idx + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n === 1 ? '1x (À vista)' : `${n}x`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="entry-due-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Data de Possível Pagamento
+                  </label>
+                  <input
+                    id="entry-due-date"
+                    type="date"
+                    value={possiblePaymentDate}
+                    onChange={(e) => {
+                      const nextDue = e.target.value;
+                      setPossiblePaymentDate(nextDue);
+                      syncScheduleFromInputs(installmentCount, nextDue);
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
                 </div>
               </>
             ) : (
@@ -793,6 +827,24 @@ export function EntryPage() {
           </div>
 
           <div className="space-y-3">
+            {lines.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-center dark:border-slate-700 dark:bg-slate-950/40">
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Nenhum item adicionado ainda.
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Envie uma foto acima ou clique em Adicionar Item para começar.
+                </p>
+                <button
+                  type="button"
+                  onClick={addLine}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Adicionar Primeiro Item
+                </button>
+              </div>
+            ) : null}
             {lines.map((line) => (
               <div
                 key={line.key}
