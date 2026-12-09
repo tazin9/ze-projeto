@@ -27,16 +27,36 @@ interface NavItem {
   icon: typeof LayoutDashboard;
 }
 
-const ALL_MENU_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Início', mobileLabel: 'Início', icon: LayoutDashboard },
-  { id: 'entry', label: 'Lançar Nota / Venda', mobileLabel: 'Lançar', icon: Camera },
-  { id: 'inventory', label: 'Estoque & Cestas', mobileLabel: 'Estoque', icon: Package },
-  { id: 'credit', label: 'Fiado', mobileLabel: 'Fiado', icon: BookOpenCheck },
-  { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
-  { id: 'summaries', label: 'Resumos & Comparações', mobileLabel: 'Resumos', icon: BarChart3 },
-  { id: 'clients', label: 'Clientes', mobileLabel: 'Clientes', icon: Users },
-  { id: 'suppliers', label: 'Fornecedores', mobileLabel: 'Fornec.', icon: Truck },
-  { id: 'settings', label: 'Configurações', mobileLabel: 'Config', icon: Settings },
+interface MenuGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const MENU_GROUPS: MenuGroup[] = [
+  {
+    title: 'Operação',
+    items: [
+      { id: 'dashboard', label: 'Início', mobileLabel: 'Início', icon: LayoutDashboard },
+      { id: 'entry', label: 'Lançar Nota / Venda', mobileLabel: 'Lançar', icon: Camera },
+      { id: 'inventory', label: 'Estoque & Cestas', mobileLabel: 'Estoque', icon: Package },
+      { id: 'credit', label: 'Fiado', mobileLabel: 'Fiado', icon: BookOpenCheck },
+    ],
+  },
+  {
+    title: 'Análises & Cadastros',
+    items: [
+      { id: 'summaries', label: 'Resumos & Comparações', mobileLabel: 'Resumos', icon: BarChart3 },
+      { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
+      { id: 'clients', label: 'Clientes', mobileLabel: 'Clientes', icon: Users },
+      { id: 'suppliers', label: 'Fornecedores', mobileLabel: 'Fornec.', icon: Truck },
+    ],
+  },
+  {
+    title: 'Sistema',
+    items: [
+      { id: 'settings', label: 'Configurações', mobileLabel: 'Config', icon: Settings },
+    ],
+  },
 ];
 
 // Ordem explícita solicitada para a barra inferior: inicio, estoque, lancar, fiado, resumos, historico
@@ -78,12 +98,50 @@ export function AppShell({ children }: { children: ReactNode }) {
     setIsDrawerOpen(false);
   }
 
+  function renderGroupedNav(compact = false) {
+    return (
+      <div className="space-y-4">
+        {MENU_GROUPS.map((group) => (
+          <div key={group.title}>
+            <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              {group.title}
+            </p>
+            <div className="space-y-1">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => navigateTo(item.id)}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 ${
+                      compact ? 'py-2.5' : 'py-2.5'
+                    } text-sm font-medium transition ${
+                      active
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/15 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-500/25'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/90 bg-white/95 backdrop-blur-sm lg:flex dark:border-slate-800 dark:bg-slate-900/95">
         <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-sm">
             <ShoppingBasket className="h-5 w-5" />
           </div>
           <div className="min-w-0">
@@ -100,33 +158,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={() => navigateTo('entry')}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
           >
             <Camera className="h-4 w-4" />
             Lançar Nota / Foto
           </button>
         </div>
 
-        <nav aria-label="Menu principal" className="mt-4 flex-1 space-y-1 overflow-y-auto px-3">
-          {ALL_MENU_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => navigateTo(item.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-                  active
-                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <nav aria-label="Menu principal" className="mt-4 flex-1 overflow-y-auto px-3 pb-4">
+          {renderGroupedNav()}
         </nav>
 
         <div className="border-t border-slate-100 p-4 dark:border-slate-800">
@@ -155,17 +195,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Mobile Top Header with Hidden Menu Trigger */}
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/90">
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 py-2.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/90">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setIsDrawerOpen(true)}
             aria-label="Abrir menu completo"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-2xs transition hover:bg-slate-100 active:scale-95 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <Menu className="h-4 w-4" />
           </button>
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-500 to-emerald-700 text-white">
             <ShoppingBasket className="h-4 w-4" />
           </div>
           <div className="min-w-0">
@@ -183,7 +223,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={() => void refreshData()}
             disabled={isLoading}
             aria-label="Sincronizar"
-            className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
           >
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -191,7 +231,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => void updateSettings({ darkMode: !settings.darkMode })}
             aria-label="Alternar tema"
-            className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
           >
             {settings.darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -213,7 +253,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white">
                   <ShoppingBasket className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
@@ -233,26 +273,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             </div>
 
-            <nav aria-label="Todas as funções" className="flex-1 space-y-1 overflow-y-auto p-3">
-              {ALL_MENU_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigateTo(item.id)}
-                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                      active
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            <nav aria-label="Todas as funções" className="flex-1 overflow-y-auto p-3">
+              {renderGroupedNav(true)}
             </nav>
 
             <div className="border-t border-slate-100 p-4 dark:border-slate-800">
@@ -273,9 +295,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="pb-24 lg:pb-10 lg:pl-64">
         <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:py-7">
           {settings.mode === 'demo' ? (
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-[11px] text-amber-900 sm:text-xs dark:border-amber-900/50 dark:bg-amber-950/35 dark:text-amber-200">
               <span>
-                <strong>Modo Demonstração ativo:</strong> os dados são salvos localmente no navegador.
+                <strong>Modo Demo:</strong> dados salvos localmente para apresentação.
               </span>
               <button
                 type="button"
@@ -303,14 +325,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           ) : null}
 
-          {children}
+          <div key={activeTab} className="animate-fade-in">
+            {children}
+          </div>
         </div>
       </main>
 
       {/* Mobile Bottom Navigation (Ordem: inicio, estoque, lancar, fiado, resumos, historico) */}
       <nav
         aria-label="Navegação mobile"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-slate-200/90 bg-white/95 px-1 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
         {MOBILE_BOTTOM_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -320,13 +344,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => navigateTo(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
+              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-medium transition ${
                 active
-                  ? 'text-emerald-600 dark:text-emerald-400'
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
                   : isEntry
-                  ? 'text-emerald-700/80 dark:text-emerald-400/80'
-                  : 'text-slate-500 dark:text-slate-400'
+                  ? 'text-emerald-700/85 hover:bg-slate-100/80 dark:text-emerald-400/85'
+                  : 'text-slate-500 hover:bg-slate-100/80 dark:text-slate-400'
               }`}
             >
               <Icon className="h-4 w-4" />

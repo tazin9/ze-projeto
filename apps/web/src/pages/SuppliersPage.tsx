@@ -56,28 +56,30 @@ export function SuppliersPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <KpiCard
-          label="Fornecedores Ativos"
+          label="Fornecedores"
           value={String(allSuppliers.length)}
-          hint="Com compras registradas"
+          hint="Com compras"
           icon={<Truck className="h-5 w-5" />}
           tone="neutral"
-        />
-        <KpiCard
-          label="Principal Fornecedor"
-          value={topSupplier ? formatCurrency(topSupplier.totalPurchased) : 'R$ 0,00'}
-          hint={topSupplier ? topSupplier.name : 'Sem compras'}
-          icon={<PackageCheck className="h-5 w-5" />}
-          tone="emerald"
         />
         <KpiCard
           label="Total Comprado"
           value={formatCurrency(grandTotalPurchased)}
-          hint={`${snapshot.purchases.length} compra(s) no histórico`}
+          hint={`${snapshot.purchases.length} nota(s)`}
           icon={<Truck className="h-5 w-5" />}
           tone="neutral"
         />
+        <div className="col-span-2 sm:col-span-1">
+          <KpiCard
+            label="Principal Fornecedor"
+            value={topSupplier ? formatCurrency(topSupplier.totalPurchased) : 'R$ 0,00'}
+            hint={topSupplier ? topSupplier.name : 'Sem compras'}
+            icon={<PackageCheck className="h-5 w-5" />}
+            tone="emerald"
+          />
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -190,17 +190,17 @@ export function InventoryPage() {
             </label>
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Produto</th>
-                  <th className="px-4 py-3 font-semibold">Estoque</th>
-                  <th className="px-4 py-3 font-semibold">Custo Médio</th>
-                  <th className="px-4 py-3 font-semibold">Último Custo</th>
-                  <th className="px-4 py-3 font-semibold">Preço Venda</th>
-                  <th className="px-4 py-3 font-semibold">Lucro Un.</th>
-                  <th className="px-4 py-3 font-semibold text-right">Ações</th>
+                  <th className="px-3 py-3 font-semibold sm:px-4">Produto</th>
+                  <th className="px-3 py-3 font-semibold sm:px-4">Estoque</th>
+                  <th className="hidden px-4 py-3 font-semibold md:table-cell">Custo Médio</th>
+                  <th className="hidden px-4 py-3 font-semibold lg:table-cell">Último Custo</th>
+                  <th className="px-3 py-3 text-right font-semibold sm:px-4 sm:text-left">Preço Venda</th>
+                  <th className="hidden px-4 py-3 font-semibold md:table-cell">Lucro Un.</th>
+                  <th className="hidden px-4 py-3 text-right font-semibold sm:table-cell">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -215,13 +215,13 @@ export function InventoryPage() {
                       onClick={() => setDetailProduct(p)}
                       className="cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/40"
                     >
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3 sm:px-4">
                         <p className="font-semibold text-slate-900 dark:text-slate-100">
                           {p.nome}
                         </p>
                         <p className="text-[11px] text-slate-500">{p.categoria}</p>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="px-3 py-3 sm:px-4">
                         <StatusBadge
                           label={`${p.estoqueAtual} ${p.unidade}`}
                           variant={p.estoqueAtual === 0 ? 'rose' : low ? 'amber' : 'emerald'}
@@ -230,16 +230,19 @@ export function InventoryPage() {
                           Mín: {p.estoqueMinimo}
                         </p>
                       </td>
-                      <td className="px-4 py-3 tabular-nums font-medium">
+                      <td className="hidden px-4 py-3 font-medium tabular-nums md:table-cell">
                         {formatCurrency(p.custoMedio)}
                       </td>
-                      <td className="px-4 py-3 tabular-nums text-slate-500">
+                      <td className="hidden px-4 py-3 tabular-nums text-slate-500 lg:table-cell">
                         {formatCurrency(p.ultimoCusto)}
                       </td>
-                      <td className="px-4 py-3 tabular-nums font-semibold">
-                        {formatCurrency(p.precoVenda)}
+                      <td className="px-3 py-3 text-right tabular-nums sm:px-4 sm:text-left">
+                        <p className="font-semibold">{formatCurrency(p.precoVenda)}</p>
+                        <p className="text-[10px] font-medium text-emerald-700 md:hidden dark:text-emerald-400">
+                          Lucro {formatCurrency(unitProfit)}
+                        </p>
                       </td>
-                      <td className="px-4 py-3 tabular-nums">
+                      <td className="hidden px-4 py-3 tabular-nums md:table-cell">
                         <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                           {formatCurrency(unitProfit)}
                         </span>
@@ -247,7 +250,7 @@ export function InventoryPage() {
                           ({formatPercent(margin)})
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="hidden px-4 py-3 text-right sm:table-cell">
                         <button
                           type="button"
                           onClick={(e) => {

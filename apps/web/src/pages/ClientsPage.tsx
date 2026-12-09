@@ -68,32 +68,34 @@ export function ClientsPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <KpiCard
           label="Total de Clientes"
           value={String(allClients.length)}
-          hint="Com vendas registradas"
+          hint="Com vendas"
           icon={<Users className="h-5 w-5" />}
           tone="neutral"
-        />
-        <KpiCard
-          label="Melhor Cliente"
-          value={topClient ? formatCurrency(topClient.totalSpent) : 'R$ 0,00'}
-          hint={topClient ? topClient.name : 'Sem vendas'}
-          icon={<TrendingUp className="h-5 w-5" />}
-          tone="emerald"
         />
         <KpiCard
           label="Mais Compras"
           value={
             allClients.length > 0
-              ? `${Math.max(...allClients.map((c) => c.salesCount))} compras`
-              : '0 compras'
+              ? `${Math.max(...allClients.map((c) => c.salesCount))}x`
+              : '0x'
           }
-          hint="Maior recorrência no histórico"
+          hint="Maior recorrência"
           icon={<ShoppingBag className="h-5 w-5" />}
           tone="neutral"
         />
+        <div className="col-span-2 sm:col-span-1">
+          <KpiCard
+            label="Melhor Cliente"
+            value={topClient ? formatCurrency(topClient.totalSpent) : 'R$ 0,00'}
+            hint={topClient ? topClient.name : 'Sem vendas'}
+            icon={<TrendingUp className="h-5 w-5" />}
+            tone="emerald"
+          />
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
