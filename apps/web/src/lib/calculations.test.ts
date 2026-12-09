@@ -1,0 +1,260 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyInstallmentPayment,
+  applyPurchaseToProducts,
+  applySaleToProducts,
+  buildWhatsAppReminderUrl,
+  calculateBasketCost,
+  calculateBuildableBaskets,
+  calculateWeightedAverageCost,
+  computeDashboardMetrics,
+  computeInstallmentStatus,
+  computeProductProfitRanking,
+  computeSeasonalitySeries,
+} from './calculations';
+import type { BasketItem, CreditInstallment, Product, Sale, SaleItem } from '../types';
+
+const sampleProducts: Product[] = [
+  {
+    id: 'p_arroz',
+    nome: 'Arroz 5kg',
+    categoria: 'Grãos',
+    unidade: 'un',
+    estoqueAtual: 10,
+    estoqueMinimo: 5,
+    custoMedio: 20,
+    ultimoCusto: 20,
+    precoVenda: 28,
+    ativo: true,
+    atualizadoEm: '2026-10-01',
+  },
+  {
+    id: 'p_feijao',
+    nome: 'Feijão 1kg',
+    categoria: 'Grãos',
+    unidade: 'un',
+    estoqueAtual: 20,
+    estoqueMinimo: 8,
+    custoMedio: 6,
+    ultimoCusto: 6,
+    precoVenda: 9,
+    ativo: true,
+    atualizadoEm: '2026-10-01',
+  },
+  {
+    id: 'p_oleo',
+    nome: 'Óleo 900ml',
+    categoria: 'Mercearia',
+    unidade: 'un',
+    estoqueAtual: 3,
+    estoqueMinimo: 5,
+    custoMedio: 5.5,
+    ultimoCusto: 5.5,
+    precoVenda: 8,
+    ativo: true,
+    atualizadoEm: '2026-10-01',
+  },
+];
+
+const sampleBasketItems: BasketItem[] = [
+  { cestaId: 'c_basica', produtoId: 'p_arroz', quantidade: 2 },
+  { cestaId: 'c_basica', produtoId: 'p_feijao', quantidade: 3 },
+  { cestaId: 'c_basica', produtoId: 'p_oleo', quantidade: 1 },
+];
+
+describe('calculateWeightedAverageCost', () => {
+  it('calcula média ponderada corretamente quando há estoque positivo', () => {
+    // 10 un a R$20 + 10 un a R$24 = 440 / 20 = R$22
+    expect(calculateWeightedAverageCost(10, 20, 10, 24)).toBe(22);
+  });
+
+  it('usa o novo custo diretamente quando estoque atual é zero ou negativo', () => {
+    expect(calculateWeightedAverageCost(0, 18, 5, 25)).toBe(25);
+    expect(calculateWeightedAverageCost(-2, 18, 5, 25)).toBe(25);
+  });
+});
+
+describe('Cestas básicas (custo, montáveis e baixa automática)', () => {
+  it('calcula custo da cesta somando custo médio dos componentes', () => {
+    // 2*20 + 3*6 + 1*5.5 = 40 + 18 + 5.5 = 63.5
+    expect(calculateBasketCost('c_basica', sampleBasketItems, sampleProducts)).toBe(63.5);
+  });
+
+  it('calcula quantas cestas podem ser montadas pelo ingrediente limitante', () => {
+    // Arroz: 10/2 = 5, Feijão: 20/3 = 6, Óleo: 3/1 = 3 -> gargalo = 3
+    expect(calculateBuildableBaskets('c_basica', sampleBasketItems, sampleProducts)).toBe(3);
+  });
+
+  it('retorna 0 cestas montáveis se qualquer ingrediente estiver zerado', () => {
+    const outOfStock = sampleProducts.map((p) =>
+      p.id === 'p_oleo' ? { ...p, estoqueAtual: 0 } : p
+    );
+    expect(calculateBuildableBaskets('c_basica', sampleBasketItems, outOfStock)).toBe(0);
+  });
+
+  it('dá baixa nos ingredientes da cesta e congela custo na venda', () => {
+    const result = applySaleToProducts(
+      sampleProducts,
+      [
+        {
+          tipo: 'cesta',
+          itemId: 'c_basica',
+          itemNome: 'Cesta Básica P',
+          quantidade: 2,
+          precoUnitario: 95,
+        },
+      ],
+      sampleBasketItems,
+      '2026-10-05'
+    );
+
+    const arroz = result.updatedProducts.find((p) => p.id === 'p_arroz')!;
+    const feijao = result.updatedProducts.find((p) => p.id === 'p_feijao')!;
+    const oleo = result.updatedProducts.find((p) => p.id === 'p_oleo')!;
+
+    expect(arroz.estoqueAtual).toBe(6); // 10 - 2*2
+    expect(feijao.estoqueAtual).toBe(14); // 20 - 2*3
+    expect(oleo.estoqueAtual).toBe(1); // 3 - 2*1
+    expect(result.custoTotal).toBe(127); // 2 * 63.5
+    expect(result.lucroTotal).toBe(63); // 190 - 127
+    expect(result.computedItems[0].custoUnitarioSnapshot).toBe(63.5);
+  });
+});
+
+describe('applyPurchaseToProducts', () => {
+  it('atualiza estoque, custo médio e último custo', () => {
+    const next = applyPurchaseToProducts(
+      sampleProducts,
+      [{ produtoId: 'p_arroz', quantidade: 10, custoUnitario: 24 }],
+      '2026-10-06'
+    );
+    const arroz = next.find((p) => p.id === 'p_arroz')!;
+    expect(arroz.estoqueAtual).toBe(20);
+    expect(arroz.custoMedio).toBe(22);
+    expect(arroz.ultimoCusto).toBe(24);
+  });
+});
+
+describe('Fiado e parcelas', () => {
+  const baseInstallment: CreditInstallment = {
+    id: 'fp_1',
+    vendaId: 'v_1',
+    clienteNome: 'Maria Silva',
+    clienteTelefone: '11999998888',
+    numeroParcela: 1,
+    dataPrevista: '2026-10-15',
+    valorPrevisto: 100,
+    valorPago: 0,
+    dataPagamento: '',
+    status: 'Pendente',
+  };
+
+  it('identifica status Pendente, Parcial, Atrasado e Pago corretamente', () => {
+    expect(computeInstallmentStatus(baseInstallment, '2026-10-10')).toBe('Pendente');
+    expect(computeInstallmentStatus(baseInstallment, '2026-10-20')).toBe('Atrasado');
+
+    const partial = applyInstallmentPayment(baseInstallment, 40, '2026-10-10', '2026-10-10');
+    expect(partial.valorPago).toBe(40);
+    expect(partial.status).toBe('Parcial');
+
+    const paid = applyInstallmentPayment(partial, 60, '2026-10-12', '2026-10-20');
+    expect(paid.valorPago).toBe(100);
+    expect(paid.status).toBe('Pago');
+  });
+
+  it('gera link de lembrete do WhatsApp com DDI 55 e mensagem codificada', () => {
+    const url = buildWhatsAppReminderUrl(
+      '(11) 99999-8888',
+      'Maria Silva',
+      60,
+      '2026-10-15',
+      'CestaGestão'
+    );
+    expect(url.startsWith('https://wa.me/5511999998888?text=')).toBe(true);
+    expect(decodeURIComponent(url)).toContain('Maria Silva');
+    expect(decodeURIComponent(url)).toContain('15/10/2026');
+  });
+});
+
+describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
+  const sales: Sale[] = [
+    {
+      id: 'v1',
+      data: '2026-08-12',
+      clienteNome: 'João',
+      clienteTelefone: '',
+      formaPagamento: 'pix',
+      valorTotal: 200,
+      valorPago: 200,
+      custoTotal: 140,
+      lucroTotal: 60,
+      statusPagamento: 'pago',
+      observacao: '',
+      origem: 'manual',
+    },
+    {
+      id: 'v2',
+      data: '2026-09-05',
+      clienteNome: 'Ana',
+      clienteTelefone: '',
+      formaPagamento: 'fiado',
+      valorTotal: 300,
+      valorPago: 100,
+      custoTotal: 210,
+      lucroTotal: 90,
+      statusPagamento: 'parcial',
+      observacao: '',
+      origem: 'foto',
+    },
+  ];
+
+  const saleItems: SaleItem[] = [
+    {
+      id: 'vi1',
+      vendaId: 'v1',
+      tipo: 'produto',
+      itemId: 'p_arroz',
+      itemNome: 'Arroz 5kg',
+      quantidade: 5,
+      precoUnitario: 40,
+      custoUnitarioSnapshot: 28,
+      subtotal: 200,
+      lucroItem: 60,
+    },
+    {
+      id: 'vi2',
+      vendaId: 'v2',
+      tipo: 'cesta',
+      itemId: 'c_basica',
+      itemNome: 'Cesta Básica P',
+      quantidade: 3,
+      precoUnitario: 100,
+      custoUnitarioSnapshot: 70,
+      subtotal: 300,
+      lucroItem: 90,
+    },
+  ];
+
+  it('agrupa sazonalidade por mês em ordem cronológica', () => {
+    const series = computeSeasonalitySeries(sales);
+    expect(series).toEqual([
+      { yearMonth: '2026-08', faturamento: 200, lucro: 60, vendas: 1 },
+      { yearMonth: '2026-09', faturamento: 300, lucro: 90, vendas: 1 },
+    ]);
+  });
+
+  it('ordena ranking de produtos por lucro líquido', () => {
+    const ranking = computeProductProfitRanking(saleItems);
+    expect(ranking[0].itemId).toBe('c_basica');
+    expect(ranking[0].margemPercent).toBe(30);
+    expect(ranking[1].itemId).toBe('p_arroz');
+  });
+
+  it('calcula métricas gerais e estoque baixo', () => {
+    const metrics = computeDashboardMetrics(sales, [], sampleProducts, null, '2026-10-01');
+    expect(metrics.faturamento).toBe(500);
+    expect(metrics.lucroLiquido).toBe(150);
+    expect(metrics.margemMedia).toBe(30);
+    expect(metrics.estoqueBaixoCount).toBe(1); // Óleo 3 <= 5
+  });
+});

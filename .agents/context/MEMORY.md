@@ -1,0 +1,43 @@
+# Memória de Decisões & Armadilhas — CestaGestão
+
+Registro persistente das decisões de arquitetura, IDs reais do ambiente e detalhes críticos que não devem ser regredidos.
+
+---
+
+## IDs e Recursos Fixos do Projeto
+
+- **Workspace local:** `c:\Users\otavi\Documents\.per$onal\Projetos Web\ze-projeto`
+- **Repositório GitHub:** `https://github.com/tazin9/ze-projeto.git`
+- **Google Drive Folder ID:** `18vMv-weiRubQw0N-ro48eVa5k_jtE8gt`
+- **Google Drive Subpasta Comprovantes ID:** `1Jh2TES-p1fxlACkfCN4IjQQHgETrCT3h`
+- **Google Spreadsheet ID:** `1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk` *(planilha criada, movida para a pasta do projeto e pré-formatada com as 8 abas e cabeçalhos verdes `#059669`)*
+
+---
+
+## Decisões Arquiteturais Registradas
+
+1. **Zero Infraestrutura Paga (Serverless Gratuito):**
+   - GitHub Pages para hospedagem estática (`apps/web/dist` com `base: './'`).
+   - Google Sheets + Google Apps Script como backend REST-like gratuito.
+   - Google Drive para armazenamento de comprovantes (`Comprovantes/YYYY-MM/`).
+   - Gemini `gemini-2.5-flash` (Free Tier do Google AI Studio) chamado exclusivamente pelo Apps Script para manter a `GEMINI_API_KEY` protegida fora do navegador.
+
+2. **Bypass de Preflight CORS no Apps Script:**
+   - Requisições `POST` do browser usam `Content-Type: text/plain;charset=utf-8` (requisição simples sem `OPTIONS`).
+   - **Nunca** alterar para `application/json` no front-end, pois o Apps Script bloqueia/falha no preflight CORS.
+
+3. **Autenticação Simples por PIN Compartilhado (`APP_PIN`):**
+   - O Web App é implantado com `access: "ANYONE_ANONYMOUS"` para funcionar direto de qualquer celular/PWA sem OAuth complexo para o usuário final, protegido pelo `APP_PIN` validado no payload de cada `doPost`.
+   - `setupPlanilha()` define `'1234'` apenas se `APP_PIN` não existir ainda; usuários devem trocar em `Propriedades do Script`.
+
+4. **Snapshot de Custo nas Vendas (`custo_unitario_snapshot`):**
+   - O lucro de vendas antigas nunca deve mudar retroativamente quando novas compras alteram o `custo_medio` do produto. Por isso, `VendaItens` persiste `custo_unitario_snapshot` no momento da venda.
+
+5. **Preservação de Entrada Inicial no Fiado (`payInstallment`):**
+   - Ao recalcular `Vendas.valor_pago` quando uma parcela é paga em `FiadoParcelas`, o backend calcula `upfrontPaid = max(0, venda.valor_total - sum(parcelas.valor_previsto))` e soma `upfrontPaid + sum(parcelas.valor_pago)`. Assim, pagamentos de entrada dados no ato da venda não são perdidos.
+
+6. **Concorrência no Google Sheets:**
+   - Toda operação de escrita (`saveProduct`, `saveBasket`, `recordPurchase`, `recordSale`, `payInstallment`) usa `LockService.getScriptLock()` (`waitLock(30000)`) e escreve em lote para evitar condições de corrida e timeouts.
+
+7. **Coerção Segura na Leitura da Planilha (`syncAll`):**
+   - Google Sheets pode retornar strings vazias, números formatados com vírgula ou objetos `Date`. `readSheetObjects_` normaliza explicitamente campos numéricos, booleanos (`ativo`) e datas (`YYYY-MM-DD` no fuso `America/Sao_Paulo`, ou ISO em `atualizado_em`).

@@ -1,0 +1,913 @@
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  Camera,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { calculateBasketCost, roundMoney } from '../lib/calculations';
+import { formatCurrency, getTodayISO } from '../lib/formatters';
+import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
+import type { EntryOrigin, PaymentMethod } from '../types';
+import { StatusBadge } from '../components/ui/StatusBadge';
+
+interface DraftLine {
+  key: string;
+  tipo: 'produto' | 'cesta';
+  itemId: string;
+  itemNome: string;
+  quantidade: number;
+  valorUnitario: number;
+  confidence?: number;
+}
+
+interface DraftInstallment {
+  key: string;
+  dataPrevista: string;
+  valorPrevisto: number;
+}
+
+export function EntryPage() {
+  const {
+    snapshot,
+    settings,
+    extractFromImage,
+    recordSale,
+    recordPurchase,
+    isSaving,
+    setActiveTab,
+  } = useApp();
+
+  const [mode, setMode] = useState<'venda' | 'compra'>('venda');
+  const [origin, setOrigin] = useState<EntryOrigin>('foto');
+  const [date, setDate] = useState<string>(() => getTodayISO());
+  const [partyName, setPartyName] = useState('');
+  const [partyPhone, setPartyPhone] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
+  const [initialPaid, setInitialPaid] = useState<number>(0);
+  const [notes, setNotes] = useState('');
+
+  const [photo, setPhoto] = useState<CompressedImage | null>(null);
+  const [isExtracting, setIsExtracting] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrDone, setOcrDone] = useState(false);
+
+  const [lines, setLines] = useState<DraftLine[]>(() => {
+    const firstBasket = snapshot.baskets[0];
+    if (firstBasket) {
+      return [
+        {
+          key: 'line_init',
+          tipo: 'cesta',
+          itemId: firstBasket.id,
+          itemNome: firstBasket.nome,
+          quantidade: 1,
+          valorUnitario: firstBasket.precoVenda,
+        },
+      ];
+    }
+    return [];
+  });
+
+  const [installments, setInstallments] = useState<DraftInstallment[]>([
+    { key: 'inst_1', dataPrevista: getTodayISO(), valorPrevisto: 0 },
+  ]);
+
+  const activeProducts = useMemo(
+    () => snapshot.products.filter((p) => p.ativo),
+    [snapshot.products]
+  );
+  const activeBaskets = useMemo(
+    () => snapshot.baskets.filter((b) => b.ativo),
+    [snapshot.baskets]
+  );
+
+  const totalAmount = useMemo(
+    () => roundMoney(lines.reduce((s, l) => s + l.quantidade * l.valorUnitario, 0)),
+    [lines]
+  );
+
+  const estimatedProfit = useMemo(() => {
+    if (mode !== 'venda') return 0;
+    const prodMap = new Map(snapshot.products.map((p) => [p.id, p]));
+    let cost = 0;
+    for (const l of lines) {
+      const unitCost =
+        l.tipo === 'produto'
+          ? prodMap.get(l.itemId)?.custoMedio ?? 0
+          : calculateBasketCost(l.itemId, snapshot.basketItems, snapshot.products);
+      cost += unitCost * l.quantidade;
+    }
+    return roundMoney(totalAmount - cost);
+  }, [lines, mode, snapshot.basketItems, snapshot.products, totalAmount]);
+
+  function switchMode(nextMode: 'venda' | 'compra') {
+    setMode(nextMode);
+    setOcrDone(false);
+    setOcrError(null);
+    if (nextMode === 'compra') {
+      const p = activeProducts[0];
+      setLines(
+        p
+          ? [
+              {
+                key: `l_${Date.now()}`,
+                tipo: 'produto',
+                itemId: p.id,
+                itemNome: p.nome,
+                quantidade: 1,
+                valorUnitario: p.ultimoCusto || p.custoMedio,
+              },
+            ]
+          : []
+      );
+    } else {
+      const b = activeBaskets[0];
+      const p = activeProducts[0];
+      if (b) {
+        setLines([
+          {
+            key: `l_${Date.now()}`,
+            tipo: 'cesta',
+            itemId: b.id,
+            itemNome: b.nome,
+            quantidade: 1,
+            valorUnitario: b.precoVenda,
+          },
+        ]);
+      } else if (p) {
+        setLines([
+          {
+            key: `l_${Date.now()}`,
+            tipo: 'produto',
+            itemId: p.id,
+            itemNome: p.nome,
+            quantidade: 1,
+            valorUnitario: p.precoVenda,
+          },
+        ]);
+      }
+    }
+  }
+
+  async function processPhotoFile(file: File) {
+    setOcrError(null);
+    setIsExtracting(true);
+    setOcrDone(false);
+    try {
+      const compressed = await compressImageFile(file);
+      setPhoto(compressed);
+      setOrigin('foto');
+      const result = await extractFromImage(
+        mode,
+        compressed.base64,
+        compressed.mimeType
+      );
+      setDate(result.date || getTodayISO());
+      setPartyName(result.partyName || '');
+      setPartyPhone(result.partyPhone || '');
+      setNotes(result.notes || '');
+      if (mode === 'venda') {
+        setPaymentMethod(result.paymentMethod || 'pix');
+        setInitialPaid(result.paidAmount || 0);
+      }
+
+      const mappedLines: DraftLine[] = result.items.map((item, idx) => {
+        const matchedProd = snapshot.products.find((p) => p.id === item.matchedId);
+        const matchedBasket = snapshot.baskets.find((b) => b.id === item.matchedId);
+        const tipo: 'produto' | 'cesta' =
+          mode === 'compra'
+            ? 'produto'
+            : matchedBasket
+            ? 'cesta'
+            : 'produto';
+        const resolvedId =
+          tipo === 'cesta'
+            ? matchedBasket?.id ?? activeBaskets[0]?.id ?? ''
+            : matchedProd?.id ?? activeProducts[0]?.id ?? '';
+        const resolvedName =
+          tipo === 'cesta'
+            ? matchedBasket?.nome ?? item.rawName
+            : matchedProd?.nome ?? item.rawName;
+
+        return {
+          key: `ocr_${idx}_${Date.now()}`,
+          tipo,
+          itemId: resolvedId,
+          itemNome: resolvedName,
+          quantidade: Math.max(0.01, item.quantity || 1),
+          valorUnitario: Math.max(0, item.unitPrice || 0),
+          confidence: item.confidence,
+        };
+      });
+
+      if (mappedLines.length > 0) {
+        setLines(mappedLines);
+      }
+
+      if (result.dueDates && result.dueDates.length > 0) {
+        setInstallments(
+          result.dueDates.map((d, idx) => ({
+            key: `inst_${idx}_${Date.now()}`,
+            dataPrevista: d.date || getTodayISO(),
+            valorPrevisto: roundMoney(d.amount || 0),
+          }))
+        );
+      }
+      setOcrDone(true);
+    } catch (err) {
+      setOcrError(
+        err instanceof Error ? err.message : 'Não foi possível ler a imagem.'
+      );
+    } finally {
+      setIsExtracting(false);
+    }
+  }
+
+  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (file) {
+      void processPhotoFile(file);
+    }
+  }
+
+  async function handleDemoSimulateOcr() {
+    setOcrError(null);
+    setIsExtracting(true);
+    try {
+      const result = await extractFromImage(mode, '', 'image/jpeg');
+      setOrigin('foto');
+      setDate(result.date || getTodayISO());
+      setPartyName(result.partyName || '');
+      setPartyPhone(result.partyPhone || '');
+      setNotes(result.notes || '');
+      if (mode === 'venda') {
+        setPaymentMethod(result.paymentMethod);
+        setInitialPaid(result.paidAmount || 0);
+      }
+      setLines(
+        result.items.map((item, idx) => ({
+          key: `sim_${idx}_${Date.now()}`,
+          tipo: item.matchedType === 'cesta' && mode === 'venda' ? 'cesta' : 'produto',
+          itemId: item.matchedId,
+          itemNome: item.rawName,
+          quantidade: item.quantity,
+          valorUnitario: item.unitPrice,
+          confidence: item.confidence,
+        }))
+      );
+      if (result.dueDates.length > 0) {
+        setInstallments(
+          result.dueDates.map((d, idx) => ({
+            key: `sim_i_${idx}`,
+            dataPrevista: d.date,
+            valorPrevisto: d.amount,
+          }))
+        );
+      }
+      setOcrDone(true);
+    } finally {
+      setIsExtracting(false);
+    }
+  }
+
+  function addLine() {
+    const defaultBasket = mode === 'venda' ? activeBaskets[0] : undefined;
+    const defaultProd = activeProducts[0];
+    if (defaultBasket) {
+      setLines((prev) => [
+        ...prev,
+        {
+          key: `l_${Date.now()}_${prev.length}`,
+          tipo: 'cesta',
+          itemId: defaultBasket.id,
+          itemNome: defaultBasket.nome,
+          quantidade: 1,
+          valorUnitario: defaultBasket.precoVenda,
+        },
+      ]);
+      return;
+    }
+    if (defaultProd) {
+      setLines((prev) => [
+        ...prev,
+        {
+          key: `l_${Date.now()}_${prev.length}`,
+          tipo: 'produto',
+          itemId: defaultProd.id,
+          itemNome: defaultProd.nome,
+          quantidade: 1,
+          valorUnitario:
+            mode === 'venda' ? defaultProd.precoVenda : defaultProd.ultimoCusto,
+        },
+      ]);
+    }
+  }
+
+  function updateLineSelection(key: string, encodedValue: string) {
+    const [tipo, id] = encodedValue.split(':') as ['produto' | 'cesta', string];
+    setLines((prev) =>
+      prev.map((line) => {
+        if (line.key !== key) return line;
+        if (tipo === 'cesta') {
+          const b = activeBaskets.find((item) => item.id === id);
+          if (!b) return line;
+          return {
+            ...line,
+            tipo: 'cesta',
+            itemId: b.id,
+            itemNome: b.nome,
+            valorUnitario: b.precoVenda,
+          };
+        }
+        const p = activeProducts.find((item) => item.id === id);
+        if (!p) return line;
+        return {
+          ...line,
+          tipo: 'produto',
+          itemId: p.id,
+          itemNome: p.nome,
+          valorUnitario: mode === 'venda' ? p.precoVenda : p.ultimoCusto || p.custoMedio,
+        };
+      })
+    );
+  }
+
+  function addInstallmentRow() {
+    const pendingTotal = Math.max(0, roundMoney(totalAmount - initialPaid));
+    const currentSum = installments.reduce((s, i) => s + i.valorPrevisto, 0);
+    const remaining = Math.max(0, roundMoney(pendingTotal - currentSum));
+    setInstallments((prev) => [
+      ...prev,
+      {
+        key: `inst_${Date.now()}_${prev.length}`,
+        dataPrevista: getTodayISO(),
+        valorPrevisto: remaining,
+      },
+    ]);
+  }
+
+  function splitEquallyInInstallments(count: number) {
+    const remaining = Math.max(0, roundMoney(totalAmount - initialPaid));
+    const each = roundMoney(remaining / count);
+    const next: DraftInstallment[] = [];
+    for (let i = 0; i < count; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() + (i + 1) * 15);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+      const val =
+        i === count - 1 ? roundMoney(remaining - each * (count - 1)) : each;
+      next.push({
+        key: `split_${i}_${Date.now()}`,
+        dataPrevista: iso,
+        valorPrevisto: Math.max(0, val),
+      });
+    }
+    setInstallments(next);
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const validLines = lines.filter((l) => l.itemId && l.quantidade > 0);
+    if (validLines.length === 0) return;
+
+    if (mode === 'compra') {
+      await recordPurchase({
+        data: date,
+        fornecedor: partyName.trim() || 'Fornecedor avulso',
+        observacao: notes.trim(),
+        origem: origin,
+        photoBase64: photo?.base64,
+        photoMimeType: photo?.mimeType,
+        items: validLines.map((l) => ({
+          produtoId: l.itemId,
+          produtoNome: l.itemNome,
+          quantidade: l.quantidade,
+          custoUnitario: l.valorUnitario,
+        })),
+      });
+    } else {
+      const isFiado = paymentMethod === 'fiado';
+      const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
+      const cleanInstallments =
+        isFiado && pending > 0.01
+          ? installments
+              .filter((inst) => inst.valorPrevisto > 0)
+              .map((inst) => ({
+                dataPrevista: inst.dataPrevista,
+                valorPrevisto: inst.valorPrevisto,
+              }))
+          : [];
+
+      if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
+        cleanInstallments.push({ dataPrevista: date, valorPrevisto: pending });
+      }
+
+      await recordSale({
+        data: date,
+        clienteNome: partyName.trim() || 'Consumidor Final',
+        clienteTelefone: partyPhone.trim(),
+        formaPagamento: paymentMethod,
+        valorPagoInicial: isFiado ? initialPaid : totalAmount,
+        observacao: notes.trim(),
+        origem: origin,
+        photoBase64: photo?.base64,
+        photoMimeType: photo?.mimeType,
+        items: validLines.map((l) => ({
+          tipo: l.tipo,
+          itemId: l.itemId,
+          itemNome: l.itemNome,
+          quantidade: l.quantidade,
+          precoUnitario: l.valorUnitario,
+        })),
+        parcelas: cleanInstallments,
+      });
+    }
+
+    setActiveTab('history');
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Mode Switch */}
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-50">
+            Novo Lançamento
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Envie a foto da anotação manual para leitura automática ou preencha direto.
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => switchMode('venda')}
+            className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+              mode === 'venda'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Nova Venda
+          </button>
+          <button
+            type="button"
+            onClick={() => switchMode('compra')}
+            className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+              mode === 'compra'
+                ? 'bg-slate-900 text-white dark:bg-emerald-600'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Nova Compra (Estoque)
+          </button>
+        </div>
+      </div>
+
+      {/* Photo Upload / AI Extraction Card */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+                Leitura Inteligente por Foto (IA)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {settings.mode === 'demo'
+                  ? 'No Modo Demo você pode enviar uma foto ou simular a extração automática.'
+                  : 'A foto é lida pelo Gemini e arquivada na pasta Comprovantes do Drive.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700">
+              <Camera className="h-4 w-4" />
+              <span>{photo ? 'Trocar Foto' : 'Tirar / Enviar Foto'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileChange}
+                className="sr-only"
+              />
+            </label>
+
+            {settings.mode === 'demo' ? (
+              <button
+                type="button"
+                onClick={() => void handleDemoSimulateOcr()}
+                disabled={isExtracting}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Simular Foto Demo
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {isExtracting ? (
+          <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Lendo itens, preços e datas na anotação...
+          </div>
+        ) : null}
+
+        {ocrError ? (
+          <div className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-200">
+            {ocrError}
+          </div>
+        ) : null}
+
+        {ocrDone ? (
+          <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            Dados extraídos abaixo! Revise os itens, quantidades e valores antes de confirmar.
+          </div>
+        ) : null}
+
+        {photo ? (
+          <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+            <img
+              src={photo.dataUrl}
+              alt="Pré-visualização da anotação"
+              className="max-h-64 w-full object-contain"
+            />
+          </div>
+        ) : null}
+      </section>
+
+      {/* Review & Save Form */}
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="mb-4 text-sm font-bold text-slate-900 dark:text-slate-50">
+            {mode === 'venda' ? '1. Dados da Venda' : '1. Dados da Compra'}
+          </h2>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label htmlFor="entry-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Data
+              </label>
+              <input
+                id="entry-date"
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="entry-party" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                {mode === 'venda' ? 'Cliente' : 'Fornecedor / Atacado'}
+              </label>
+              <input
+                id="entry-party"
+                type="text"
+                value={partyName}
+                onChange={(e) => setPartyName(e.target.value)}
+                placeholder={mode === 'venda' ? 'Ex: Maria Silva' : 'Ex: Atacadão'}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            {mode === 'venda' ? (
+              <>
+                <div>
+                  <label htmlFor="entry-phone" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    WhatsApp / Telefone (opcional)
+                  </label>
+                  <input
+                    id="entry-phone"
+                    type="tel"
+                    value={partyPhone}
+                    onChange={(e) => setPartyPhone(e.target.value)}
+                    placeholder="(11) 99999-8888"
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="entry-payment" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Forma de Pagamento
+                  </label>
+                  <select
+                    id="entry-payment"
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="pix">Pix</option>
+                    <option value="dinheiro">Dinheiro</option>
+                    <option value="cartao">Cartão</option>
+                    <option value="fiado">Fiado (A prazo)</option>
+                  </select>
+                </div>
+              </>
+            ) : (
+              <div className="sm:col-span-2">
+                <label htmlFor="entry-notes-compra" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Observação
+                </label>
+                <input
+                  id="entry-notes-compra"
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Ex: Nota fiscal #124, frete incluso"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Itemized List */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+                2. Itemização ({lines.length})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {mode === 'venda'
+                  ? 'Ao salvar, o estoque dos avulsos e dos ingredientes das cestas será baixado automaticamente.'
+                  : 'Ao salvar, o estoque aumenta e o custo médio ponderado é recalculado.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={addLine}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Adicionar Item
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            {lines.map((line) => (
+              <div
+                key={line.key}
+                className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-12 sm:items-end dark:border-slate-800 dark:bg-slate-950/50"
+              >
+                <div className="sm:col-span-5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Produto / Cesta
+                    </label>
+                    {line.confidence !== undefined ? (
+                      <StatusBadge
+                        label={`IA ${Math.round(line.confidence * 100)}%`}
+                        variant={line.confidence >= 0.85 ? 'emerald' : 'amber'}
+                      />
+                    ) : null}
+                  </div>
+                  <select
+                    value={`${line.tipo}:${line.itemId}`}
+                    onChange={(e) => updateLineSelection(line.key, e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {mode === 'venda' && activeBaskets.length > 0 ? (
+                      <optgroup label="Cestas Básicas (Kits)">
+                        {activeBaskets.map((b) => (
+                          <option key={b.id} value={`cesta:${b.id}`}>
+                            {b.nome} ({formatCurrency(b.precoVenda)})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    <optgroup label="Produtos Avulsos">
+                      {activeProducts.map((p) => (
+                        <option key={p.id} value={`produto:${p.id}`}>
+                          {p.nome} ({p.estoqueAtual} {p.unidade})
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Qtd
+                  </label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="any"
+                    value={line.quantidade}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setLines((prev) =>
+                        prev.map((l) =>
+                          l.key === line.key ? { ...l, quantidade: val } : l
+                        )
+                      );
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    {mode === 'venda' ? 'Preço Un. (R$)' : 'Custo Un. (R$)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={line.valorUnitario}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setLines((prev) =>
+                        prev.map((l) =>
+                          l.key === line.key ? { ...l, valorUnitario: val } : l
+                        )
+                      );
+                    }}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 sm:col-span-3">
+                  <div>
+                    <p className="text-[11px] text-slate-500">Subtotal</p>
+                    <p className="text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      {formatCurrency(line.quantidade * line.valorUnitario)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Remover item"
+                    onClick={() =>
+                      setLines((prev) => prev.filter((l) => l.key !== line.key))
+                    }
+                    className="rounded-lg p-2 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Fiado Schedule */}
+        {mode === 'venda' && paymentMethod === 'fiado' ? (
+          <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-xs dark:border-amber-900/50 dark:bg-amber-950/20">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+                  3. Programação do Fiado
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Informe se houve entrada hoje e as datas previstas de pagamento.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => splitEquallyInInstallments(2)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
+                >
+                  Dividir 2x
+                </button>
+                <button
+                  type="button"
+                  onClick={() => splitEquallyInInstallments(3)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
+                >
+                  Dividir 3x
+                </button>
+                <button
+                  type="button"
+                  onClick={addInstallmentRow}
+                  className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white dark:bg-emerald-600"
+                >
+                  + Data
+                </button>
+              </div>
+            </div>
+
+            <div className="mb-4 max-w-xs">
+              <label htmlFor="entry-initial-paid" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Entrada paga na hora (R$)
+              </label>
+              <input
+                id="entry-initial-paid"
+                type="number"
+                min="0"
+                step="0.01"
+                value={initialPaid}
+                onChange={(e) => setInitialPaid(Number(e.target.value))}
+                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-900"
+              />
+            </div>
+
+            <div className="space-y-2">
+              {installments.map((inst, idx) => (
+                <div key={inst.key} className="flex flex-wrap items-center gap-3">
+                  <span className="w-16 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Parcela {idx + 1}
+                  </span>
+                  <input
+                    type="date"
+                    value={inst.dataPrevista}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setInstallments((prev) =>
+                        prev.map((row) =>
+                          row.key === inst.key ? { ...row, dataPrevista: val } : row
+                        )
+                      );
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={inst.valorPrevisto}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setInstallments((prev) =>
+                        prev.map((row) =>
+                          row.key === inst.key ? { ...row, valorPrevisto: val } : row
+                        )
+                      );
+                    }}
+                    className="w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                  />
+                  {installments.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInstallments((prev) =>
+                          prev.filter((row) => row.key !== inst.key)
+                        )
+                      }
+                      className="text-xs text-rose-600 hover:underline"
+                    >
+                      Remover
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {/* Summary & Submit Bar */}
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center gap-6">
+            <div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">Total Final</p>
+              <p className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
+                {formatCurrency(totalAmount)}
+              </p>
+            </div>
+            {mode === 'venda' ? (
+              <div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Lucro Estimado
+                </p>
+                <p
+                  className={`text-lg font-bold tabular-nums ${
+                    estimatedProfit >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {formatCurrency(estimatedProfit)}
+                </p>
+              </div>
+            ) : null}
+          </div>
+
+          <button
+            type="submit"
+            disabled={isSaving || lines.length === 0}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+          >
+            {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            {mode === 'venda' ? 'Confirmar e Salvar Venda' : 'Confirmar e Atualizar Estoque'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

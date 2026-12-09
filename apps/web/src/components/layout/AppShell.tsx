@@ -1,0 +1,236 @@
+import type { ReactNode } from 'react';
+import {
+  BookOpenCheck,
+  Camera,
+  History,
+  LayoutDashboard,
+  Moon,
+  Package,
+  RefreshCw,
+  Settings,
+  ShoppingBasket,
+  Sun,
+} from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import type { NavTab } from '../../types';
+import { PinLockModal } from './PinLockModal';
+
+interface NavItem {
+  id: NavTab;
+  label: string;
+  mobileLabel: string;
+  icon: typeof LayoutDashboard;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'dashboard', label: 'Visão Geral', mobileLabel: 'Início', icon: LayoutDashboard },
+  { id: 'entry', label: 'Novo Lançamento', mobileLabel: 'Lançar', icon: Camera },
+  { id: 'inventory', label: 'Estoque & Cestas', mobileLabel: 'Estoque', icon: Package },
+  { id: 'credit', label: 'Fiado', mobileLabel: 'Fiado', icon: BookOpenCheck },
+  { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
+  { id: 'settings', label: 'Configurações', mobileLabel: 'Config', icon: Settings },
+];
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const {
+    settings,
+    activeTab,
+    setActiveTab,
+    updateSettings,
+    refreshData,
+    isLoading,
+    errorMessage,
+    clearError,
+    toastMessage,
+  } = useApp();
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Desktop Sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200 bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+            <ShoppingBasket className="h-5 w-5" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+              {settings.companyName || 'CestaGestão'}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {settings.mode === 'demo' ? 'Modo Demo Local' : 'Google Sheets Conectado'}
+            </p>
+          </div>
+        </div>
+
+        <div className="px-4 pt-4">
+          <button
+            type="button"
+            onClick={() => setActiveTab('entry')}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
+          >
+            <Camera className="h-4 w-4" />
+            Lançar Nota / Foto
+          </button>
+        </div>
+
+        <nav aria-label="Menu principal" className="mt-4 flex-1 space-y-1 px-3">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                  active
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-slate-100 p-4 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => void updateSettings({ darkMode: !settings.darkMode })}
+              aria-label="Alternar tema claro e escuro"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              {settings.darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              {settings.darkMode ? 'Tema Claro' : 'Tema Escuro'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void refreshData()}
+              disabled={isLoading}
+              aria-label="Sincronizar dados"
+              title="Sincronizar dados"
+              className="flex items-center justify-center rounded-xl border border-slate-200 p-2 text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Top Header */}
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/90">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+            <ShoppingBasket className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+              {settings.companyName || 'CestaGestão'}
+            </p>
+            <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              {settings.mode === 'demo' ? 'Modo Demo' : 'Google Sheets'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void refreshData()}
+            disabled={isLoading}
+            aria-label="Sincronizar"
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => void updateSettings({ darkMode: !settings.darkMode })}
+            aria-label="Alternar tema"
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+          >
+            {settings.darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="pb-24 lg:pb-10 lg:pl-64">
+        <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:py-7">
+          {settings.mode === 'demo' ? (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200">
+              <span>
+                <strong>Modo Demonstração ativo:</strong> os dados são salvos localmente no navegador.
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="font-semibold underline underline-offset-2 hover:text-amber-700 dark:hover:text-amber-100"
+              >
+                Conectar Google Sheets
+              </button>
+            </div>
+          ) : null}
+
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900/50 dark:bg-rose-950/50 dark:text-rose-200"
+            >
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                onClick={clearError}
+                className="font-semibold underline"
+              >
+                Fechar
+              </button>
+            </div>
+          ) : null}
+
+          {children}
+        </div>
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Navegação mobile"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+      >
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
+                active
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span className="truncate">{item.mobileLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Toast Feedback */}
+      {toastMessage ? (
+        <div
+          role="status"
+          className="fixed right-4 bottom-20 z-40 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg lg:bottom-6 dark:bg-emerald-600"
+        >
+          {toastMessage}
+        </div>
+      ) : null}
+
+      <PinLockModal />
+    </div>
+  );
+}

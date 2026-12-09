@@ -1,0 +1,1175 @@
+/**
+ * CestaGestão — Backend Google Apps Script (Web App API + Setup)
+ *
+ * Planilha padrão: 1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk
+ * Pasta Google Drive: 18vMv-weiRubQw0N-ro48eVa5k_jtE8gt
+ */
+
+const DRIVE_FOLDER_ID = '18vMv-weiRubQw0N-ro48eVa5k_jtE8gt';
+const DEFAULT_SPREADSHEET_ID = '1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk';
+const RECEIPTS_SUBFOLDER_NAME = 'Comprovantes';
+const DEFAULT_APP_PIN = '1234';
+const HEADER_BG_COLOR = '#059669';
+const HEADER_TEXT_COLOR = '#FFFFFF';
+const GEMINI_MODEL = 'gemini-2.5-flash';
+
+const SHEET_SCHEMAS = {
+  Produtos: {
+    headers: [
+      'id',
+      'nome',
+      'categoria',
+      'unidade',
+      'estoque_atual',
+      'estoque_minimo',
+      'custo_medio',
+      'ultimo_custo',
+      'preco_venda',
+      'ativo',
+      'atualizado_em',
+    ],
+    numericFields: ['estoque_atual', 'estoque_minimo', 'custo_medio', 'ultimo_custo', 'preco_venda'],
+    booleanFields: ['ativo'],
+  },
+  Cestas: {
+    headers: ['id', 'nome', 'descricao', 'preco_venda', 'ativo'],
+    numericFields: ['preco_venda'],
+    booleanFields: ['ativo'],
+  },
+  CestaItens: {
+    headers: ['cesta_id', 'produto_id', 'quantidade'],
+    numericFields: ['quantidade'],
+    booleanFields: [],
+  },
+  Compras: {
+    headers: ['id', 'data', 'fornecedor', 'valor_total', 'observacao', 'origem', 'foto_url'],
+    numericFields: ['valor_total'],
+    booleanFields: [],
+  },
+  CompraItens: {
+    headers: ['id', 'compra_id', 'produto_id', 'produto_nome', 'quantidade', 'custo_unitario', 'subtotal'],
+    numericFields: ['quantidade', 'custo_unitario', 'subtotal'],
+    booleanFields: [],
+  },
+  Vendas: {
+    headers: [
+      'id',
+      'data',
+      'cliente_nome',
+      'cliente_telefone',
+      'forma_pagamento',
+      'valor_total',
+      'valor_pago',
+      'custo_total',
+      'lucro_total',
+      'status_pagamento',
+      'observacao',
+      'origem',
+      'foto_url',
+    ],
+    numericFields: ['valor_total', 'valor_pago', 'custo_total', 'lucro_total'],
+    booleanFields: [],
+  },
+  VendaItens: {
+    headers: [
+      'id',
+      'venda_id',
+      'tipo',
+      'item_id',
+      'item_nome',
+      'quantidade',
+      'preco_unitario',
+      'custo_unitario_snapshot',
+      'subtotal',
+      'lucro_item',
+    ],
+    numericFields: ['quantidade', 'preco_unitario', 'custo_unitario_snapshot', 'subtotal', 'lucro_item'],
+    booleanFields: [],
+  },
+  FiadoParcelas: {
+    headers: [
+      'id',
+      'venda_id',
+      'cliente_nome',
+      'cliente_telefone',
+      'numero_parcela',
+      'data_prevista',
+      'valor_previsto',
+      'valor_pago',
+      'data_pagamento',
+      'status',
+    ],
+    numericFields: ['numero_parcela', 'valor_previsto', 'valor_pago'],
+    booleanFields: [],
+  },
+};
+
+/**
+ * Retorna a planilha ativa ou abre a planilha padrão por ID.
+ * @return {GoogleAppsScript.Spreadsheet.Spreadsheet}
+ */
+function getSpreadsheet_() {
+  return SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(DEFAULT_SPREADSHEET_ID);
+}
+
+/**
+ * Inicializa as 8 abas com cabeçalhos padrão, organiza a planilha na pasta do Drive,
+ * cria a subpasta Comprovantes e define um APP_PIN inicial caso não exista.
+ */
+function setupPlanilha() {
+  const ss = getSpreadsheet_();
+
+  Object.keys(SHEET_SCHEMAS).forEach(function (sheetName) {
+    const schema = SHEET_SCHEMAS[sheetName];
+    let sheet = ss.getSheetByName(sheetName);
+    if (!sheet) {
+      sheet = ss.insertSheet(sheetName);
+    }
+
+    const headerRange = sheet.getRange(1, 1, 1, schema.headers.length);
+    const currentHeaders = headerRange.getValues()[0];
+    const needsHeaders = schema.headers.some(function (h, idx) {
+      return String(currentHeaders[idx] || '').trim() !== h;
+    });
+
+    if (needsHeaders) {
+      headerRange.setValues([schema.headers]);
+    }
+
+    headerRange
+      .setBackground(HEADER_BG_COLOR)
+      .setFontColor(HEADER_TEXT_COLOR)
+      .setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  });
+
+  // Garante que a planilha esteja dentro da pasta DRIVE_FOLDER_ID e cria subpasta Comprovantes
+  const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const ssFile = DriveApp.getFileById(ss.getId());
+  const parents = ssFile.getParents();
+  let alreadyInFolder = false;
+  while (parents.hasNext()) {
+    if (parents.next().getId() === folder.getId()) {
+      alreadyInFolder = true;
+      break;
+    }
+  }
+  if (!alreadyInFolder) {
+    folder.addFile(ssFile);
+  }
+
+  getOrCreateSubfolder_(folder, RECEIPTS_SUBFOLDER_NAME);
+
+  // Define APP_PIN padrão apenas se ainda não configurado
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('APP_PIN')) {
+    props.setProperty('APP_PIN', DEFAULT_APP_PIN);
+    Logger.log(
+      'AVISO DE SEGURANÇA: APP_PIN inicial definido como "' +
+        DEFAULT_APP_PIN +
+        '". Altere imediatamente em Configurações do Projeto -> Propriedades do Script.'
+    );
+  }
+
+  Logger.log('setupPlanilha() concluído com sucesso para a planilha: ' + ss.getUrl());
+}
+
+/**
+ * Endpoint GET para verificação básica de saúde do Web App.
+ */
+function doGet(e) {
+  const ss = getSpreadsheet_();
+  return jsonResponse_({
+    ok: true,
+    service: 'CestaGestao API',
+    spreadsheetId: ss.getId(),
+    timestamp: new Date().toISOString(),
+  });
+}
+
+/**
+ * Endpoint POST principal. Recebe JSON enviado com Content-Type text/plain;charset=utf-8
+ * para evitar preflight CORS no navegador.
+ */
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return jsonResponse_({ ok: false, error: 'Corpo da requisição vazio.' });
+    }
+
+    const payload = JSON.parse(e.postData.contents);
+    const props = PropertiesService.getScriptProperties();
+    const expectedPin = props.getProperty('APP_PIN') || DEFAULT_APP_PIN;
+    const providedPin = payload && payload.pin !== undefined && payload.pin !== null ? String(payload.pin).trim() : '';
+
+    if (providedPin !== String(expectedPin).trim()) {
+      return jsonResponse_({ ok: false, error: 'PIN inválido.' });
+    }
+
+    const action = String(payload.action || '').trim();
+    const ss = getSpreadsheet_();
+
+    switch (action) {
+      case 'ping':
+        return jsonResponse_({
+          ok: true,
+          companyName: props.getProperty('COMPANY_NAME') || 'CestaGestão',
+          spreadsheetUrl: ss.getUrl(),
+          driveFolderUrl: 'https://drive.google.com/drive/folders/' + DRIVE_FOLDER_ID,
+        });
+
+      case 'syncAll':
+        return jsonResponse_({
+          ok: true,
+          data: readAllData_(ss),
+        });
+
+      case 'saveProduct':
+        return jsonResponse_(handleSaveProduct_(ss, payload));
+
+      case 'saveBasket':
+        return jsonResponse_(handleSaveBasket_(ss, payload));
+
+      case 'recordPurchase':
+        return jsonResponse_(handleRecordPurchase_(ss, payload));
+
+      case 'recordSale':
+        return jsonResponse_(handleRecordSale_(ss, payload));
+
+      case 'payInstallment':
+        return jsonResponse_(handlePayInstallment_(ss, payload));
+
+      case 'extractFromImage':
+        return jsonResponse_(handleExtractFromImage_(ss, payload, props));
+
+      default:
+        return jsonResponse_({ ok: false, error: 'Ação desconhecida: ' + action });
+    }
+  } catch (err) {
+    Logger.log('Erro em doPost: ' + (err && err.stack ? err.stack : String(err)));
+    return jsonResponse_({
+      ok: false,
+      error: err && err.message ? err.message : String(err),
+    });
+  }
+}
+
+/* ============================================================================
+ * Handlers de Negócio (protegidos por LockService quando há escrita)
+ * ============================================================================ */
+
+function handleSaveProduct_(ss, payload) {
+  const input = payload.product || payload.data || payload;
+  if (!input || !String(input.nome || '').trim()) {
+    return { ok: false, error: 'Nome do produto é obrigatório.' };
+  }
+
+  return withScriptLock_(function () {
+    const sheet = getRequiredSheet_(ss, 'Produtos');
+    const schema = SHEET_SCHEMAS.Produtos;
+    const rows = readSheetObjects_(sheet, schema);
+
+    const nowIso = new Date().toISOString();
+    const id = String(input.id || '').trim() || generateId_('prod');
+    const existingIndex = rows.findIndex(function (r) {
+      return r.id === id;
+    });
+    const existing = existingIndex >= 0 ? rows[existingIndex] : {};
+
+    const productObj = {
+      id: id,
+      nome: String(input.nome).trim(),
+      categoria: String(input.categoria !== undefined ? input.categoria : existing.categoria || 'Geral').trim(),
+      unidade: String(input.unidade !== undefined ? input.unidade : existing.unidade || 'un').trim(),
+      estoque_atual: toNumber_(input.estoque_atual !== undefined ? input.estoque_atual : existing.estoque_atual, 0),
+      estoque_minimo: toNumber_(input.estoque_minimo !== undefined ? input.estoque_minimo : existing.estoque_minimo, 0),
+      custo_medio: round4_(toNumber_(input.custo_medio !== undefined ? input.custo_medio : existing.custo_medio, 0)),
+      ultimo_custo: round4_(toNumber_(input.ultimo_custo !== undefined ? input.ultimo_custo : existing.ultimo_custo, 0)),
+      preco_venda: round2_(toNumber_(input.preco_venda !== undefined ? input.preco_venda : existing.preco_venda, 0)),
+      ativo: input.ativo !== undefined ? toBoolean_(input.ativo) : existing.ativo !== undefined ? existing.ativo : true,
+      atualizado_em: nowIso,
+    };
+
+    const rowValues = objectToRow_(productObj, schema.headers);
+    if (existingIndex >= 0) {
+      sheet.getRange(existingIndex + 2, 1, 1, schema.headers.length).setValues([rowValues]);
+    } else {
+      sheet.appendRow(rowValues);
+    }
+
+    return {
+      ok: true,
+      product: productObj,
+      data: readAllData_(ss),
+    };
+  });
+}
+
+function handleSaveBasket_(ss, payload) {
+  const inputBasket = payload.basket || payload;
+  const inputItems = Array.isArray(payload.items)
+    ? payload.items
+    : Array.isArray(inputBasket.items)
+    ? inputBasket.items
+    : [];
+
+  if (!inputBasket || !String(inputBasket.nome || '').trim()) {
+    return { ok: false, error: 'Nome da cesta é obrigatório.' };
+  }
+
+  return withScriptLock_(function () {
+    const basketSheet = getRequiredSheet_(ss, 'Cestas');
+    const basketItemsSheet = getRequiredSheet_(ss, 'CestaItens');
+    const basketSchema = SHEET_SCHEMAS.Cestas;
+    const itemSchema = SHEET_SCHEMAS.CestaItens;
+
+    const baskets = readSheetObjects_(basketSheet, basketSchema);
+    const id = String(inputBasket.id || '').trim() || generateId_('cesta');
+    const existingIndex = baskets.findIndex(function (b) {
+      return b.id === id;
+    });
+    const existing = existingIndex >= 0 ? baskets[existingIndex] : {};
+
+    const basketObj = {
+      id: id,
+      nome: String(inputBasket.nome).trim(),
+      descricao: String(
+        inputBasket.descricao !== undefined ? inputBasket.descricao : existing.descricao || ''
+      ).trim(),
+      preco_venda: round2_(
+        toNumber_(inputBasket.preco_venda !== undefined ? inputBasket.preco_venda : existing.preco_venda, 0)
+      ),
+      ativo:
+        inputBasket.ativo !== undefined
+          ? toBoolean_(inputBasket.ativo)
+          : existing.ativo !== undefined
+          ? existing.ativo
+          : true,
+    };
+
+    const rowValues = objectToRow_(basketObj, basketSchema.headers);
+    if (existingIndex >= 0) {
+      basketSheet.getRange(existingIndex + 2, 1, 1, basketSchema.headers.length).setValues([rowValues]);
+    } else {
+      basketSheet.appendRow(rowValues);
+    }
+
+    // Substitui os itens da cesta em CestaItens
+    const allItems = readSheetObjects_(basketItemsSheet, itemSchema);
+    const remainingItems = allItems.filter(function (it) {
+      return it.cesta_id !== id;
+    });
+
+    const newItems = inputItems
+      .filter(function (it) {
+        return String(it.produto_id || '').trim() && toNumber_(it.quantidade, 0) > 0;
+      })
+      .map(function (it) {
+        return {
+          cesta_id: id,
+          produto_id: String(it.produto_id).trim(),
+          quantidade: toNumber_(it.quantidade, 0),
+        };
+      });
+
+    const combined = remainingItems.concat(newItems);
+    rewriteSheetRows_(basketItemsSheet, itemSchema.headers, combined);
+
+    return {
+      ok: true,
+      basket: basketObj,
+      data: readAllData_(ss),
+    };
+  });
+}
+
+function handleRecordPurchase_(ss, payload) {
+  const purchase = payload.purchase || payload;
+  const items = Array.isArray(payload.items) ? payload.items : Array.isArray(purchase.items) ? purchase.items : [];
+
+  if (items.length === 0) {
+    return { ok: false, error: 'A compra precisa ter ao menos um item.' };
+  }
+
+  return withScriptLock_(function () {
+    const productsSheet = getRequiredSheet_(ss, 'Produtos');
+    const purchasesSheet = getRequiredSheet_(ss, 'Compras');
+    const purchaseItemsSheet = getRequiredSheet_(ss, 'CompraItens');
+
+    const products = readSheetObjects_(productsSheet, SHEET_SCHEMAS.Produtos);
+    const productById = indexById_(products, 'id');
+
+    const nowIso = new Date().toISOString();
+    const purchaseId = String(purchase.id || '').trim() || generateId_('comp');
+    const purchaseDate = normalizeDateString_(purchase.data || nowIso.slice(0, 10));
+
+    let fotoUrl = String(purchase.foto_url || '').trim();
+    if (payload.photoBase64) {
+      fotoUrl = saveReceiptPhoto_(payload.photoBase64, payload.photoMimeType || 'image/jpeg', 'compra');
+    }
+
+    let computedTotal = 0;
+    const purchaseItemRows = [];
+
+    items.forEach(function (item) {
+      const productId = String(item.produto_id || '').trim();
+      const product = productById[productId];
+      if (!product) {
+        throw new Error('Produto não encontrado na compra: ' + productId);
+      }
+
+      const qty = toNumber_(item.quantidade, 0);
+      if (qty <= 0) {
+        throw new Error('Quantidade inválida para o produto: ' + product.nome);
+      }
+
+      const unitCost = toNumber_(item.custo_unitario, 0);
+      const subtotal = item.subtotal !== undefined && item.subtotal !== null ? toNumber_(item.subtotal, qty * unitCost) : qty * unitCost;
+      computedTotal += subtotal;
+
+      // Custo médio ponderado (se estoque anterior <= 0, assume o custo desta compra)
+      const oldQty = toNumber_(product.estoque_atual, 0);
+      const oldAvg = toNumber_(product.custo_medio, 0);
+      const newAvg =
+        oldQty > 0 ? (oldQty * oldAvg + qty * unitCost) / (oldQty + qty) : unitCost;
+
+      product.estoque_atual = round4_(oldQty + qty);
+      product.custo_medio = round4_(newAvg);
+      product.ultimo_custo = round4_(unitCost);
+      product.atualizado_em = nowIso;
+
+      purchaseItemRows.push({
+        id: generateId_('compi'),
+        compra_id: purchaseId,
+        produto_id: productId,
+        produto_nome: String(item.produto_nome || product.nome),
+        quantidade: round4_(qty),
+        custo_unitario: round4_(unitCost),
+        subtotal: round2_(subtotal),
+      });
+    });
+
+    const finalTotal =
+      purchase.valor_total !== undefined && purchase.valor_total !== null && Number(purchase.valor_total) > 0
+        ? round2_(toNumber_(purchase.valor_total, computedTotal))
+        : round2_(computedTotal);
+
+    const purchaseObj = {
+      id: purchaseId,
+      data: purchaseDate,
+      fornecedor: String(purchase.fornecedor || 'Fornecedor não informado').trim(),
+      valor_total: finalTotal,
+      observacao: String(purchase.observacao || '').trim(),
+      origem: String(purchase.origem || (payload.photoBase64 ? 'foto_ia' : 'manual')).trim(),
+      foto_url: fotoUrl,
+    };
+
+    purchasesSheet.appendRow(objectToRow_(purchaseObj, SHEET_SCHEMAS.Compras.headers));
+    appendRowsBatch_(purchaseItemsSheet, SHEET_SCHEMAS.CompraItens.headers, purchaseItemRows);
+    rewriteSheetRows_(productsSheet, SHEET_SCHEMAS.Produtos.headers, products);
+
+    return {
+      ok: true,
+      purchaseId: purchaseId,
+      fotoUrl: fotoUrl,
+      data: readAllData_(ss),
+    };
+  });
+}
+
+function handleRecordSale_(ss, payload) {
+  const sale = payload.sale || payload;
+  const items = Array.isArray(payload.items) ? payload.items : Array.isArray(sale.items) ? sale.items : [];
+  const installmentsInput = Array.isArray(payload.installments)
+    ? payload.installments
+    : Array.isArray(sale.installments)
+    ? sale.installments
+    : [];
+
+  if (items.length === 0) {
+    return { ok: false, error: 'A venda precisa ter ao menos um item.' };
+  }
+
+  return withScriptLock_(function () {
+    const productsSheet = getRequiredSheet_(ss, 'Produtos');
+    const basketsSheet = getRequiredSheet_(ss, 'Cestas');
+    const basketItemsSheet = getRequiredSheet_(ss, 'CestaItens');
+    const salesSheet = getRequiredSheet_(ss, 'Vendas');
+    const saleItemsSheet = getRequiredSheet_(ss, 'VendaItens');
+    const installmentsSheet = getRequiredSheet_(ss, 'FiadoParcelas');
+
+    const products = readSheetObjects_(productsSheet, SHEET_SCHEMAS.Produtos);
+    const baskets = readSheetObjects_(basketsSheet, SHEET_SCHEMAS.Cestas);
+    const basketItems = readSheetObjects_(basketItemsSheet, SHEET_SCHEMAS.CestaItens);
+
+    const productById = indexById_(products, 'id');
+    const basketById = indexById_(baskets, 'id');
+    const basketRecipeMap = {};
+    basketItems.forEach(function (bi) {
+      if (!basketRecipeMap[bi.cesta_id]) {
+        basketRecipeMap[bi.cesta_id] = [];
+      }
+      basketRecipeMap[bi.cesta_id].push(bi);
+    });
+
+    const nowIso = new Date().toISOString();
+    const saleId = String(sale.id || '').trim() || generateId_('venda');
+    const saleDate = normalizeDateString_(sale.data || nowIso.slice(0, 10));
+
+    let fotoUrl = String(sale.foto_url || '').trim();
+    if (payload.photoBase64) {
+      fotoUrl = saveReceiptPhoto_(payload.photoBase64, payload.photoMimeType || 'image/jpeg', 'venda');
+    }
+
+    let computedTotal = 0;
+    let computedCostTotal = 0;
+    const saleItemRows = [];
+
+    items.forEach(function (item) {
+      const tipo = String(item.tipo || 'produto').trim().toLowerCase();
+      const itemId = String(item.item_id || item.produto_id || item.cesta_id || '').trim();
+      const qty = toNumber_(item.quantidade, 0);
+
+      if (qty <= 0) {
+        throw new Error('Quantidade inválida na venda para item: ' + itemId);
+      }
+
+      let itemName = String(item.item_nome || '').trim();
+      let costSnapshot = 0;
+
+      if (tipo === 'cesta') {
+        const basket = basketById[itemId];
+        if (!basket) {
+          throw new Error('Cesta não encontrada: ' + itemId);
+        }
+        itemName = itemName || basket.nome;
+        const recipe = basketRecipeMap[itemId] || [];
+
+        recipe.forEach(function (comp) {
+          const prod = productById[comp.produto_id];
+          if (!prod) {
+            throw new Error('Produto componente da cesta não encontrado: ' + comp.produto_id);
+          }
+          const deductQty = toNumber_(comp.quantidade, 0) * qty;
+          costSnapshot += toNumber_(comp.quantidade, 0) * toNumber_(prod.custo_medio, 0);
+          prod.estoque_atual = round4_(toNumber_(prod.estoque_atual, 0) - deductQty);
+          prod.atualizado_em = nowIso;
+        });
+      } else {
+        const prod = productById[itemId];
+        if (!prod) {
+          throw new Error('Produto não encontrado na venda: ' + itemId);
+        }
+        itemName = itemName || prod.nome;
+        costSnapshot = toNumber_(prod.custo_medio, 0);
+        prod.estoque_atual = round4_(toNumber_(prod.estoque_atual, 0) - qty);
+        prod.atualizado_em = nowIso;
+      }
+
+      const unitPrice = toNumber_(item.preco_unitario, 0);
+      const subtotal =
+        item.subtotal !== undefined && item.subtotal !== null
+          ? round2_(toNumber_(item.subtotal, qty * unitPrice))
+          : round2_(qty * unitPrice);
+      const itemCostTotal = round2_(qty * costSnapshot);
+      const profitItem = round2_(subtotal - itemCostTotal);
+
+      computedTotal += subtotal;
+      computedCostTotal += itemCostTotal;
+
+      saleItemRows.push({
+        id: generateId_('vendi'),
+        venda_id: saleId,
+        tipo: tipo,
+        item_id: itemId,
+        item_nome: itemName,
+        quantidade: round4_(qty),
+        preco_unitario: round2_(unitPrice),
+        custo_unitario_snapshot: round4_(costSnapshot),
+        subtotal: subtotal,
+        lucro_item: profitItem,
+      });
+    });
+
+    const valorTotal =
+      sale.valor_total !== undefined && sale.valor_total !== null && Number(sale.valor_total) > 0
+        ? round2_(toNumber_(sale.valor_total, computedTotal))
+        : round2_(computedTotal);
+    const custoTotal = round2_(computedCostTotal);
+    const lucroTotal = round2_(valorTotal - custoTotal);
+    const formaPagamento = String(sale.forma_pagamento || 'dinheiro').trim().toLowerCase();
+
+    let valorPago =
+      sale.valor_pago !== undefined && sale.valor_pago !== null
+        ? round2_(toNumber_(sale.valor_pago, 0))
+        : formaPagamento === 'fiado'
+        ? 0
+        : valorTotal;
+
+    if (valorPago > valorTotal) {
+      valorPago = valorTotal;
+    }
+
+    const statusPagamento = resolvePaymentStatus_(valorTotal, valorPago);
+    const clienteNome = String(sale.cliente_nome || 'Cliente avulso').trim();
+    const clienteTelefone = String(sale.cliente_telefone || '').trim();
+
+    const saleObj = {
+      id: saleId,
+      data: saleDate,
+      cliente_nome: clienteNome,
+      cliente_telefone: clienteTelefone,
+      forma_pagamento: formaPagamento,
+      valor_total: valorTotal,
+      valor_pago: valorPago,
+      custo_total: custoTotal,
+      lucro_total: lucroTotal,
+      status_pagamento: statusPagamento,
+      observacao: String(sale.observacao || '').trim(),
+      origem: String(sale.origem || (payload.photoBase64 ? 'foto_ia' : 'manual')).trim(),
+      foto_url: fotoUrl,
+    };
+
+    const installmentRows = [];
+    if (formaPagamento === 'fiado' || installmentsInput.length > 0) {
+      const remainingToFinance = round2_(Math.max(0, valorTotal - valorPago));
+      if (installmentsInput.length > 0) {
+        installmentsInput.forEach(function (inst, index) {
+          const valPrev = round2_(toNumber_(inst.valor_previsto !== undefined ? inst.valor_previsto : inst.amount, 0));
+          const valPaid = round2_(toNumber_(inst.valor_pago, 0));
+          installmentRows.push({
+            id: String(inst.id || '').trim() || generateId_('parc'),
+            venda_id: saleId,
+            cliente_nome: clienteNome,
+            cliente_telefone: clienteTelefone,
+            numero_parcela: toNumber_(inst.numero_parcela, index + 1),
+            data_prevista: normalizeDateString_(inst.data_prevista || inst.date || saleDate),
+            valor_previsto: valPrev,
+            valor_pago: valPaid,
+            data_pagamento: valPaid > 0 ? normalizeDateString_(inst.data_pagamento || saleDate) : '',
+            status: resolveInstallmentStatus_(valPrev, valPaid),
+          });
+        });
+      } else if (remainingToFinance > 0) {
+        installmentRows.push({
+          id: generateId_('parc'),
+          venda_id: saleId,
+          cliente_nome: clienteNome,
+          cliente_telefone: clienteTelefone,
+          numero_parcela: 1,
+          data_prevista: addDaysIso_(saleDate, 30),
+          valor_previsto: remainingToFinance,
+          valor_pago: 0,
+          data_pagamento: '',
+          status: 'pendente',
+        });
+      }
+    }
+
+    salesSheet.appendRow(objectToRow_(saleObj, SHEET_SCHEMAS.Vendas.headers));
+    appendRowsBatch_(saleItemsSheet, SHEET_SCHEMAS.VendaItens.headers, saleItemRows);
+    if (installmentRows.length > 0) {
+      appendRowsBatch_(installmentsSheet, SHEET_SCHEMAS.FiadoParcelas.headers, installmentRows);
+    }
+    rewriteSheetRows_(productsSheet, SHEET_SCHEMAS.Produtos.headers, products);
+
+    return {
+      ok: true,
+      saleId: saleId,
+      fotoUrl: fotoUrl,
+      data: readAllData_(ss),
+    };
+  });
+}
+
+function handlePayInstallment_(ss, payload) {
+  const installmentId = String(payload.installmentId || payload.installment_id || payload.id || '').trim();
+  if (!installmentId) {
+    return { ok: false, error: 'installmentId é obrigatório.' };
+  }
+
+  return withScriptLock_(function () {
+    const installmentsSheet = getRequiredSheet_(ss, 'FiadoParcelas');
+    const salesSheet = getRequiredSheet_(ss, 'Vendas');
+
+    const installments = readSheetObjects_(installmentsSheet, SHEET_SCHEMAS.FiadoParcelas);
+    const idx = installments.findIndex(function (inst) {
+      return inst.id === installmentId;
+    });
+    if (idx < 0) {
+      return { ok: false, error: 'Parcela não encontrada: ' + installmentId };
+    }
+
+    const target = installments[idx];
+    const valorPrevisto = toNumber_(target.valor_previsto, 0);
+    const currentPaid = toNumber_(target.valor_pago, 0);
+
+    let newPaid;
+    if (payload.amount !== undefined && payload.amount !== null) {
+      newPaid = round2_(currentPaid + toNumber_(payload.amount, 0));
+    } else if (payload.valorPago !== undefined && payload.valorPago !== null) {
+      newPaid = round2_(toNumber_(payload.valorPago, valorPrevisto));
+    } else if (payload.valor_pago !== undefined && payload.valor_pago !== null) {
+      newPaid = round2_(toNumber_(payload.valor_pago, valorPrevisto));
+    } else {
+      newPaid = round2_(valorPrevisto);
+    }
+
+    if (newPaid < 0) newPaid = 0;
+    if (valorPrevisto > 0 && newPaid > valorPrevisto) newPaid = round2_(valorPrevisto);
+
+    const paymentDate = normalizeDateString_(
+      payload.dataPagamento || payload.data_pagamento || new Date().toISOString().slice(0, 10)
+    );
+
+    target.valor_pago = newPaid;
+    target.data_pagamento = newPaid > 0 ? paymentDate : '';
+    target.status = resolveInstallmentStatus_(valorPrevisto, newPaid);
+
+    installmentsSheet
+      .getRange(idx + 2, 1, 1, SHEET_SCHEMAS.FiadoParcelas.headers.length)
+      .setValues([objectToRow_(target, SHEET_SCHEMAS.FiadoParcelas.headers)]);
+
+    // Recalcula valor_pago e status_pagamento na venda pai preservando eventual entrada inicial
+    const sales = readSheetObjects_(salesSheet, SHEET_SCHEMAS.Vendas);
+    const saleIdx = sales.findIndex(function (s) {
+      return s.id === target.venda_id;
+    });
+
+    if (saleIdx >= 0) {
+      const parentSale = sales[saleIdx];
+      const saleInstallments = installments.filter(function (inst) {
+        return inst.venda_id === parentSale.id;
+      });
+
+      const totalInstallmentsExpected = saleInstallments.reduce(function (acc, inst) {
+        return acc + toNumber_(inst.valor_previsto, 0);
+      }, 0);
+      const totalInstallmentsPaid = saleInstallments.reduce(function (acc, inst) {
+        return acc + toNumber_(inst.valor_pago, 0);
+      }, 0);
+
+      const saleTotal = toNumber_(parentSale.valor_total, 0);
+      const upfrontPaid = Math.max(0, round2_(saleTotal - totalInstallmentsExpected));
+      const updatedSalePaid = Math.min(saleTotal, round2_(upfrontPaid + totalInstallmentsPaid));
+
+      parentSale.valor_pago = updatedSalePaid;
+      parentSale.status_pagamento = resolvePaymentStatus_(saleTotal, updatedSalePaid);
+
+      salesSheet
+        .getRange(saleIdx + 2, 1, 1, SHEET_SCHEMAS.Vendas.headers.length)
+        .setValues([objectToRow_(parentSale, SHEET_SCHEMAS.Vendas.headers)]);
+    }
+
+    return {
+      ok: true,
+      data: readAllData_(ss),
+    };
+  });
+}
+
+function handleExtractFromImage_(ss, payload, props) {
+  const apiKey = String(props.getProperty('GEMINI_API_KEY') || '').trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: 'GEMINI_API_KEY não configurada nas Propriedades do Script no Apps Script.',
+    };
+  }
+
+  const rawBase64 = String(payload.imageBase64 || payload.photoBase64 || '').trim();
+  if (!rawBase64) {
+    return { ok: false, error: 'Imagem em base64 não informada.' };
+  }
+
+  let mimeType = String(payload.mimeType || payload.photoMimeType || 'image/jpeg').trim();
+  let cleanBase64 = rawBase64;
+  const dataUrlMatch = rawBase64.match(/^data:([^;]+);base64,(.+)$/i);
+  if (dataUrlMatch) {
+    mimeType = dataUrlMatch[1];
+    cleanBase64 = dataUrlMatch[2];
+  }
+
+  const products = readSheetObjects_(getRequiredSheet_(ss, 'Produtos'), SHEET_SCHEMAS.Produtos);
+  const baskets = readSheetObjects_(getRequiredSheet_(ss, 'Cestas'), SHEET_SCHEMAS.Cestas);
+
+  const catalogSummary = {
+    produtos: products.map(function (p) {
+      return {
+        id: p.id,
+        nome: p.nome,
+        unidade: p.unidade,
+        preco_venda: p.preco_venda,
+        custo_medio: p.custo_medio,
+      };
+    }),
+    cestas: baskets.map(function (b) {
+      return {
+        id: b.id,
+        nome: b.nome,
+        preco_venda: b.preco_venda,
+      };
+    }),
+  };
+
+  const hintMode = payload.modeHint ? 'Dica de contexto do usuário: ' + String(payload.modeHint) + '\n' : '';
+  const promptText =
+    'Você é um assistente especialista em leitura de notas fiscais, recibos, cupons e anotações manuscritas de compras e vendas de cestas básicas no Brasil.\n' +
+    hintMode +
+    'Analise a imagem enviada e extraia os dados estruturados em JSON estrito.\n' +
+    'Catálogo atual da empresa (use para fazer o match mais provável em matchedType/matchedId):\n' +
+    JSON.stringify(catalogSummary) +
+    '\n\nRetorne APENAS um objeto JSON com exatamente esta estrutura:\n' +
+    '{\n' +
+    '  "mode": "compra" | "venda",\n' +
+    '  "date": "YYYY-MM-DD",\n' +
+    '  "partyName": "Nome do fornecedor (se compra) ou cliente (se venda)",\n' +
+    '  "partyPhone": "Telefone se visível ou string vazia",\n' +
+    '  "paymentMethod": "dinheiro" | "pix" | "cartao" | "fiado",\n' +
+    '  "totalAmount": 0,\n' +
+    '  "paidAmount": 0,\n' +
+    '  "dueDates": [{ "date": "YYYY-MM-DD", "amount": 0 }],\n' +
+    '  "notes": "Observações relevantes",\n' +
+    '  "items": [\n' +
+    '    {\n' +
+    '      "matchedType": "produto" | "cesta" | "novo",\n' +
+    '      "matchedId": "id do catálogo ou null",\n' +
+    '      "rawName": "nome exatamente como aparece na imagem",\n' +
+    '      "quantity": 1,\n' +
+    '      "unitPrice": 0,\n' +
+    '      "confidence": 0.95\n' +
+    '    }\n' +
+    '  ]\n' +
+    '}\n' +
+    'Se não houver parcelas/vencimentos explícitos, retorne "dueDates": []. Valores monetários devem ser números decimais (ex: 125.50).';
+
+  const endpoint =
+    'https://generativelanguage.googleapis.com/v1beta/models/' +
+    GEMINI_MODEL +
+    ':generateContent?key=' +
+    encodeURIComponent(apiKey);
+
+  const requestBody = {
+    contents: [
+      {
+        parts: [
+          { text: promptText },
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: cleanBase64,
+            },
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+    },
+  };
+
+  const response = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(requestBody),
+    muteHttpExceptions: true,
+  });
+
+  const statusCode = response.getResponseCode();
+  const responseText = response.getContentText();
+  if (statusCode < 200 || statusCode >= 300) {
+    return {
+      ok: false,
+      error: 'Erro na API Gemini (' + statusCode + '): ' + responseText,
+    };
+  }
+
+  const geminiJson = JSON.parse(responseText);
+  const candidateText =
+    geminiJson &&
+    geminiJson.candidates &&
+    geminiJson.candidates[0] &&
+    geminiJson.candidates[0].content &&
+    geminiJson.candidates[0].content.parts &&
+    geminiJson.candidates[0].content.parts[0] &&
+    geminiJson.candidates[0].content.parts[0].text;
+
+  if (!candidateText) {
+    return { ok: false, error: 'Gemini não retornou conteúdo extraível.' };
+  }
+
+  const parsed = JSON.parse(candidateText);
+  return {
+    ok: true,
+    extracted: {
+      mode: parsed.mode === 'compra' ? 'compra' : 'venda',
+      date: normalizeDateString_(parsed.date || new Date().toISOString().slice(0, 10)),
+      partyName: String(parsed.partyName || '').trim(),
+      partyPhone: String(parsed.partyPhone || '').trim(),
+      paymentMethod: String(parsed.paymentMethod || 'dinheiro').toLowerCase(),
+      totalAmount: round2_(toNumber_(parsed.totalAmount, 0)),
+      paidAmount: round2_(toNumber_(parsed.paidAmount, 0)),
+      dueDates: Array.isArray(parsed.dueDates)
+        ? parsed.dueDates.map(function (d) {
+            return {
+              date: normalizeDateString_(d.date || ''),
+              amount: round2_(toNumber_(d.amount, 0)),
+            };
+          })
+        : [],
+      notes: String(parsed.notes || '').trim(),
+      items: Array.isArray(parsed.items)
+        ? parsed.items.map(function (it) {
+            return {
+              matchedType: String(it.matchedType || 'novo'),
+              matchedId: it.matchedId ? String(it.matchedId) : null,
+              rawName: String(it.rawName || '').trim(),
+              quantity: toNumber_(it.quantity, 1),
+              unitPrice: round2_(toNumber_(it.unitPrice, 0)),
+              confidence: toNumber_(it.confidence, 0),
+            };
+          })
+        : [],
+    },
+  };
+}
+
+/* ============================================================================
+ * Armazenamento de Comprovantes no Google Drive
+ * ============================================================================ */
+
+/**
+ * Salva uma foto em base64 na pasta Comprovantes/YYYY-MM dentro de DRIVE_FOLDER_ID.
+ * @param {string} base64
+ * @param {string} mimeType
+ * @param {string} prefix
+ * @return {string} URL do arquivo no Google Drive
+ */
+function saveReceiptPhoto_(base64, mimeType, prefix) {
+  let resolvedMime = String(mimeType || 'image/jpeg').trim();
+  let cleanBase64 = String(base64 || '').trim();
+
+  const dataUrlMatch = cleanBase64.match(/^data:([^;]+);base64,(.+)$/i);
+  if (dataUrlMatch) {
+    resolvedMime = dataUrlMatch[1];
+    cleanBase64 = dataUrlMatch[2];
+  }
+
+  const rootFolder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  const receiptsFolder = getOrCreateSubfolder_(rootFolder, RECEIPTS_SUBFOLDER_NAME);
+
+  const monthKey = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM');
+  const monthFolder = getOrCreateSubfolder_(receiptsFolder, monthKey);
+
+  const ext = resolvedMime.indexOf('png') >= 0 ? 'png' : resolvedMime.indexOf('webp') >= 0 ? 'webp' : 'jpg';
+  const timestamp = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyyMMdd-HHmmss');
+  const fileName = (prefix || 'comprovante') + '-' + timestamp + '-' + generateId_('img').slice(-4) + '.' + ext;
+
+  const bytes = Utilities.base64Decode(cleanBase64);
+  const blob = Utilities.newBlob(bytes, resolvedMime, fileName);
+  const file = monthFolder.createFile(blob);
+
+  return file.getUrl();
+}
+
+function getOrCreateSubfolder_(parentFolder, name) {
+  const iter = parentFolder.getFoldersByName(name);
+  if (iter.hasNext()) {
+    return iter.next();
+  }
+  return parentFolder.createFolder(name);
+}
+
+/* ============================================================================
+ * Leitura e Escrita de Planilha
+ * ============================================================================ */
+
+function readAllData_(ss) {
+  return {
+    products: readSheetObjects_(getRequiredSheet_(ss, 'Produtos'), SHEET_SCHEMAS.Produtos),
+    baskets: readSheetObjects_(getRequiredSheet_(ss, 'Cestas'), SHEET_SCHEMAS.Cestas),
+    basketItems: readSheetObjects_(getRequiredSheet_(ss, 'CestaItens'), SHEET_SCHEMAS.CestaItens),
+    purchases: readSheetObjects_(getRequiredSheet_(ss, 'Compras'), SHEET_SCHEMAS.Compras),
+    purchaseItems: readSheetObjects_(getRequiredSheet_(ss, 'CompraItens'), SHEET_SCHEMAS.CompraItens),
+    sales: readSheetObjects_(getRequiredSheet_(ss, 'Vendas'), SHEET_SCHEMAS.Vendas),
+    saleItems: readSheetObjects_(getRequiredSheet_(ss, 'VendaItens'), SHEET_SCHEMAS.VendaItens),
+    installments: readSheetObjects_(getRequiredSheet_(ss, 'FiadoParcelas'), SHEET_SCHEMAS.FiadoParcelas),
+  };
+}
+
+function getRequiredSheet_(ss, name) {
+  const sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    throw new Error('Aba obrigatória não encontrada: ' + name + '. Execute setupPlanilha() primeiro.');
+  }
+  return sheet;
+}
+
+function readSheetObjects_(sheet, schema) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return [];
+  }
+
+  const numCols = schema.headers.length;
+  const values = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
+  const numericSet = {};
+  schema.numericFields.forEach(function (f) {
+    numericSet[f] = true;
+  });
+  const booleanSet = {};
+  schema.booleanFields.forEach(function (f) {
+    booleanSet[f] = true;
+  });
+
+  const result = [];
+  for (var i = 0; i < values.length; i++) {
+    const row = values[i];
+    const hasAnyValue = row.some(function (cell) {
+      return cell !== '' && cell !== null && cell !== undefined;
+    });
+    if (!hasAnyValue) continue;
+
+    const obj = {};
+    for (var c = 0; c < numCols; c++) {
+      const key = schema.headers[c];
+      const rawVal = row[c];
+
+      if (numericSet[key]) {
+        obj[key] = toNumber_(rawVal, 0);
+      } else if (booleanSet[key]) {
+        obj[key] = toBoolean_(rawVal);
+      } else if (rawVal instanceof Date) {
+        obj[key] =
+          key === 'atualizado_em'
+            ? rawVal.toISOString()
+            : Utilities.formatDate(rawVal, 'America/Sao_Paulo', 'yyyy-MM-dd');
+      } else {
+        obj[key] = rawVal === null || rawVal === undefined ? '' : String(rawVal);
+      }
+    }
+    result.push(obj);
+  }
+  return result;
+}
+
+function objectToRow_(obj, headers) {
+  return headers.map(function (h) {
+    const val = obj[h];
+    return val === undefined || val === null ? '' : val;
+  });
+}
+
+function appendRowsBatch_(sheet, headers, objects) {
+  if (!objects || objects.length === 0) return;
+  const rows = objects.map(function (obj) {
+    return objectToRow_(obj, headers);
+  });
+  const startRow = Math.max(2, sheet.getLastRow() + 1);
+  sheet.getRange(startRow, 1, rows.length, headers.length).setValues(rows);
+}
+
+function rewriteSheetRows_(sheet, headers, objects) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, headers.length).clearContent();
+  }
+  if (objects && objects.length > 0) {
+    const rows = objects.map(function (obj) {
+      return objectToRow_(obj, headers);
+    });
+    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+  }
+}
+
+/* ============================================================================
+ * Utilitários
+ * ============================================================================ */
+
+function withScriptLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function indexById_(list, key) {
+  const map = {};
+  list.forEach(function (item) {
+    map[item[key]] = item;
+  });
+  return map;
+}
+
+function generateId_(prefix) {
+  return (prefix || 'id') + '_' + Utilities.getUuid().replace(/-/g, '').slice(0, 12);
+}
+
+function toNumber_(val, fallback) {
+  if (typeof val === 'number') {
+    return isNaN(val) ? fallback : val;
+  }
+  if (val === null || val === undefined || val === '') {
+    return fallback;
+  }
+  const normalized = String(val).trim().replace(',', '.');
+  const parsed = Number(normalized);
+  return isNaN(parsed) ? fallback : parsed;
+}
+
+function toBoolean_(val) {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  const s = String(val === null || val === undefined ? 'true' : val).trim().toLowerCase();
+  if (s === 'false' || s === '0' || s === 'nao' || s === 'não' || s === 'no') return false;
+  return true;
+}
+
+function round2_(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+function round4_(n) {
+  return Math.round((Number(n) || 0) * 10000) / 10000;
+}
+
+function normalizeDateString_(val) {
+  if (!val) return Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd');
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, 'America/Sao_Paulo', 'yyyy-MM-dd');
+  }
+  const str = String(val).trim();
+  // Converte DD/MM/YYYY -> YYYY-MM-DD se necessário
+  const brMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (brMatch) {
+    return brMatch[3] + '-' + brMatch[2] + '-' + brMatch[1];
+  }
+  return str.slice(0, 10);
+}
+
+function addDaysIso_(isoDate, days) {
+  const parts = String(isoDate).split('-');
+  if (parts.length !== 3) return isoDate;
+  const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]) + days);
+  return Utilities.formatDate(dt, 'America/Sao_Paulo', 'yyyy-MM-dd');
+}
+
+function resolvePaymentStatus_(total, paid) {
+  if (paid >= total - 0.01) return 'pago';
+  if (paid > 0.009) return 'parcial';
+  return 'pendente';
+}
+
+function resolveInstallmentStatus_(expected, paid) {
+  if (paid >= expected - 0.01) return 'pago';
+  if (paid > 0.009) return 'parcial';
+  return 'pendente';
+}
