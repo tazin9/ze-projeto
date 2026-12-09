@@ -50,6 +50,7 @@ import { getAvailableMonths } from '../lib/reports';
 import type { Sale } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { DetailModal } from '../components/ui/DetailModal';
+import { PeriodSelector } from '../components/ui/PeriodSelector';
 
 type SummaryPeriod = 'today' | '7d' | '30d' | '90d' | '180d' | '365d' | 'all';
 
@@ -296,36 +297,22 @@ export function SummariesPage() {
             </p>
           </div>
 
-          <div
-            role="group"
-            aria-label="Filtro de período dos resumos"
-            className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950"
-          >
-            {(
-              [
-                ['today', 'Dia'],
-                ['7d', 'Semana'],
-                ['30d', 'Mês'],
-                ['90d', '3 meses'],
-                ['180d', '6 meses'],
-                ['365d', '1 ano'],
-                ['all', 'Tudo'],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setPeriod(val)}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                  period === val
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <PeriodSelector
+            value={period}
+            onChange={setPeriod}
+            ariaLabel="Filtro de período dos resumos"
+            primaryOptions={[
+              { value: 'today', label: 'Hoje' },
+              { value: '7d', label: 'Semana' },
+              { value: '30d', label: 'Mês' },
+            ]}
+            moreOptions={[
+              { value: '90d', label: '3 meses' },
+              { value: '180d', label: '6 meses' },
+              { value: '365d', label: '1 ano' },
+              { value: 'all', label: 'Tudo' },
+            ]}
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">

@@ -42,8 +42,9 @@ import type { CreditInstallment, Product } from '../types';
 import { KpiCard } from '../components/ui/KpiCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { DetailModal } from '../components/ui/DetailModal';
+import { PeriodSelector } from '../components/ui/PeriodSelector';
 
-type PeriodFilter = 'today' | '7d' | '30d' | '90d' | '180d' | 'all';
+type PeriodFilter = 'today' | '7d' | '30d' | '90d' | '180d' | '365d' | 'all';
 
 type DashboardDetail =
   | { kind: 'profit'; row: ProductProfitRow }
@@ -61,7 +62,15 @@ function getPeriodStartISO(period: PeriodFilter): string | null {
   if (period === 'all') return null;
   if (period === 'today') return getTodayISO();
   const days =
-    period === '7d' ? 7 : period === '30d' ? 30 : period === '90d' ? 90 : 180;
+    period === '7d'
+      ? 7
+      : period === '30d'
+      ? 30
+      : period === '90d'
+      ? 90
+      : period === '180d'
+      ? 180
+      : 365;
   const d = new Date();
   d.setDate(d.getDate() - days);
   const y = d.getFullYear();
@@ -157,35 +166,21 @@ export function DashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Filtro de período"
-            className="flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900"
-          >
-            {(
-              [
-                ['today', 'Hoje'],
-                ['7d', 'Últ. semana'],
-                ['30d', 'Últ. mês'],
-                ['90d', '3 meses'],
-                ['180d', '6 meses'],
-                ['all', 'Tudo'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => setPeriod(value)}
-                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition sm:text-xs ${
-                  period === value
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <PeriodSelector
+            value={period}
+            onChange={setPeriod}
+            primaryOptions={[
+              { value: 'today', label: 'Hoje' },
+              { value: '7d', label: 'Semana' },
+              { value: '30d', label: 'Mês' },
+            ]}
+            moreOptions={[
+              { value: '90d', label: '3 meses' },
+              { value: '180d', label: '6 meses' },
+              { value: '365d', label: '1 ano' },
+              { value: 'all', label: 'Tudo' },
+            ]}
+          />
 
           <button
             type="button"
