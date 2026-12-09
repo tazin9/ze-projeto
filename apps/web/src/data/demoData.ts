@@ -682,6 +682,14 @@ export function simulateDemoOcrExtraction(
       unitPrice: cafe?.precoVenda ?? 22.5,
       confidence: 0.89,
     },
+    {
+      matchedType: 'novo' as const,
+      matchedId: '',
+      rawName: 'Biscoito Cream Cracker 400g',
+      quantity: 2,
+      unitPrice: 6.5,
+      confidence: 0.86,
+    },
   ];
   const total = roundMoney(items.reduce((s, i) => s + i.quantity * i.unitPrice, 0));
   const half = roundMoney(total / 2);

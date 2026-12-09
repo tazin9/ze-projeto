@@ -1,15 +1,75 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink, History, Search } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  FileSpreadsheet,
+  History,
+  Printer,
+  Search,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatCurrency, formatDateBR, formatNumber } from '../lib/formatters';
+import {
+  formatCurrency,
+  formatDateBR,
+  formatMonthLabel,
+  formatNumber,
+} from '../lib/formatters';
+import {
+  buildMonthlyClosingCsv,
+  buildMonthlyClosingData,
+  buildMonthlyClosingHtml,
+  downloadCsvFile,
+  getAvailableMonths,
+  openPrintableReport,
+} from '../lib/reports';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 
 export function HistoryPage() {
-  const { snapshot } = useApp();
+  const { snapshot, settings, showToast } = useApp();
   const [tab, setTab] = useState<'vendas' | 'compras'>('vendas');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const availableMonths = useMemo(
+    () => getAvailableMonths(snapshot.sales, snapshot.purchases),
+    [snapshot.sales, snapshot.purchases]
+  );
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => availableMonths[0] ?? 'all');
+
+  const activeClosingPeriod =
+    selectedMonth === 'all' || availableMonths.includes(selectedMonth)
+      ? selectedMonth
+      : availableMonths[0] ?? 'all';
+
+  function handleExportCsv() {
+    const data = buildMonthlyClosingData(
+      snapshot.sales,
+      snapshot.saleItems,
+      snapshot.purchases,
+      snapshot.installments,
+      activeClosingPeriod
+    );
+    const csv = buildMonthlyClosingCsv(data);
+    downloadCsvFile(`fechamento-${activeClosingPeriod}.csv`, csv);
+    showToast('Planilha CSV de fechamento exportada.');
+  }
+
+  function handlePrintReport() {
+    const data = buildMonthlyClosingData(
+      snapshot.sales,
+      snapshot.saleItems,
+      snapshot.purchases,
+      snapshot.installments,
+      activeClosingPeriod
+    );
+    const html = buildMonthlyClosingHtml(settings.companyName, data);
+    const opened = openPrintableReport(html);
+    if (!opened) {
+      showToast('Permita pop-ups no navegador para abrir o PDF/Impressão.');
+    }
+  }
 
   const filteredSales = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,17 +136,53 @@ export function HistoryPage() {
         </div>
       </div>
 
-      <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={
-            tab === 'vendas' ? 'Buscar por cliente ou forma...' : 'Buscar por fornecedor...'
-          }
-          className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3 pl-9 text-xs dark:border-slate-800 dark:bg-slate-900"
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative min-w-56 flex-1 sm:max-w-sm">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={
+              tab === 'vendas' ? 'Buscar por cliente ou forma...' : 'Buscar por fornecedor...'
+            }
+            className="w-full rounded-xl border border-slate-200 bg-white py-2 pr-3 pl-9 text-xs dark:border-slate-800 dark:bg-slate-900"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Mês do fechamento"
+            value={activeClosingPeriod}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium dark:border-slate-800 dark:bg-slate-900"
+          >
+            {availableMonths.map((ym) => (
+              <option key={ym} value={ym}>
+                Fechamento: {formatMonthLabel(ym)}
+              </option>
+            ))}
+            <option value="all">Fechamento: Todo o período</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+            Exportar CSV (Excel)
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintReport}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
+          >
+            <Printer className="h-3.5 w-3.5" />
+            Relatório PDF / Imprimir
+          </button>
+        </div>
       </div>
 
       {tab === 'vendas' ? (

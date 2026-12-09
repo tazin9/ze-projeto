@@ -4,15 +4,17 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
+  PackagePlus,
   Plus,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { calculateBasketCost, roundMoney } from '../lib/calculations';
-import { formatCurrency, getTodayISO } from '../lib/formatters';
+import { createId, formatCurrency, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
-import type { EntryOrigin, PaymentMethod } from '../types';
+import type { EntryOrigin, PaymentMethod, Product } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
 
 interface DraftLine {
@@ -23,6 +25,8 @@ interface DraftLine {
   quantidade: number;
   valorUnitario: number;
   confidence?: number;
+  rawName?: string;
+  isUnmatched?: boolean;
 }
 
 interface DraftInstallment {
@@ -38,6 +42,7 @@ export function EntryPage() {
     extractFromImage,
     recordSale,
     recordPurchase,
+    saveProduct,
     isSaving,
     setActiveTab,
   } = useApp();
@@ -76,6 +81,17 @@ export function EntryPage() {
   const [installments, setInstallments] = useState<DraftInstallment[]>([
     { key: 'inst_1', dataPrevista: getTodayISO(), valorPrevisto: 0 },
   ]);
+
+  const [quickModalLineKey, setQuickModalLineKey] = useState<string | null>(null);
+  const [quickDraft, setQuickDraft] = useState<{
+    nome: string;
+    categoria: string;
+    unidade: string;
+    custo: number;
+    precoVenda: number;
+    estoqueMinimo: number;
+  } | null>(null);
+  const [isCreatingProduct, setIsCreatingProduct] = useState(false);
 
   const activeProducts = useMemo(
     () => snapshot.products.filter((p) => p.ativo),
@@ -179,20 +195,24 @@ export function EntryPage() {
       const mappedLines: DraftLine[] = result.items.map((item, idx) => {
         const matchedProd = snapshot.products.find((p) => p.id === item.matchedId);
         const matchedBasket = snapshot.baskets.find((b) => b.id === item.matchedId);
+        const isNovo =
+          item.matchedType === 'novo' || (!matchedProd && !matchedBasket);
         const tipo: 'produto' | 'cesta' =
           mode === 'compra'
             ? 'produto'
             : matchedBasket
             ? 'cesta'
             : 'produto';
-        const resolvedId =
-          tipo === 'cesta'
-            ? matchedBasket?.id ?? activeBaskets[0]?.id ?? ''
-            : matchedProd?.id ?? activeProducts[0]?.id ?? '';
-        const resolvedName =
-          tipo === 'cesta'
-            ? matchedBasket?.nome ?? item.rawName
-            : matchedProd?.nome ?? item.rawName;
+        const resolvedId = isNovo
+          ? ''
+          : tipo === 'cesta'
+          ? matchedBasket?.id ?? ''
+          : matchedProd?.id ?? '';
+        const resolvedName = isNovo
+          ? item.rawName
+          : tipo === 'cesta'
+          ? matchedBasket?.nome ?? item.rawName
+          : matchedProd?.nome ?? item.rawName;
 
         return {
           key: `ocr_${idx}_${Date.now()}`,
@@ -202,6 +222,8 @@ export function EntryPage() {
           quantidade: Math.max(0.01, item.quantity || 1),
           valorUnitario: Math.max(0, item.unitPrice || 0),
           confidence: item.confidence,
+          rawName: item.rawName,
+          isUnmatched: isNovo,
         };
       });
 
@@ -250,15 +272,20 @@ export function EntryPage() {
         setInitialPaid(result.paidAmount || 0);
       }
       setLines(
-        result.items.map((item, idx) => ({
-          key: `sim_${idx}_${Date.now()}`,
-          tipo: item.matchedType === 'cesta' && mode === 'venda' ? 'cesta' : 'produto',
-          itemId: item.matchedId,
-          itemNome: item.rawName,
-          quantidade: item.quantity,
-          valorUnitario: item.unitPrice,
-          confidence: item.confidence,
-        }))
+        result.items.map((item, idx) => {
+          const isNovo = item.matchedType === 'novo' || !item.matchedId;
+          return {
+            key: `sim_${idx}_${Date.now()}`,
+            tipo: item.matchedType === 'cesta' && mode === 'venda' ? 'cesta' : 'produto',
+            itemId: isNovo ? '' : item.matchedId,
+            itemNome: item.rawName,
+            quantidade: item.quantity,
+            valorUnitario: item.unitPrice,
+            confidence: item.confidence,
+            rawName: item.rawName,
+            isUnmatched: isNovo,
+          };
+        })
       );
       if (result.dueDates.length > 0) {
         setInstallments(
@@ -309,6 +336,14 @@ export function EntryPage() {
   }
 
   function updateLineSelection(key: string, encodedValue: string) {
+    if (!encodedValue || !encodedValue.includes(':')) {
+      setLines((prev) =>
+        prev.map((line) =>
+          line.key === key ? { ...line, itemId: '', isUnmatched: true } : line
+        )
+      );
+      return;
+    }
     const [tipo, id] = encodedValue.split(':') as ['produto' | 'cesta', string];
     setLines((prev) =>
       prev.map((line) => {
@@ -322,6 +357,7 @@ export function EntryPage() {
             itemId: b.id,
             itemNome: b.nome,
             valorUnitario: b.precoVenda,
+            isUnmatched: false,
           };
         }
         const p = activeProducts.find((item) => item.id === id);
@@ -332,9 +368,92 @@ export function EntryPage() {
           itemId: p.id,
           itemNome: p.nome,
           valorUnitario: mode === 'venda' ? p.precoVenda : p.ultimoCusto || p.custoMedio,
+          isUnmatched: false,
         };
       })
     );
+  }
+
+  function openQuickProductModal(line?: DraftLine) {
+    const unitVal = line?.valorUnitario ?? 0;
+    const estCost =
+      mode === 'compra' ? unitVal : roundMoney(unitVal * 0.7);
+    const estSale =
+      mode === 'venda' ? unitVal : roundMoney(unitVal * 1.35);
+
+    setQuickModalLineKey(line?.key ?? null);
+    setQuickDraft({
+      nome: line?.rawName || '',
+      categoria: 'Mercearia',
+      unidade: 'un',
+      custo: estCost,
+      precoVenda: estSale,
+      estoqueMinimo: 5,
+    });
+  }
+
+  async function handleQuickCreateProduct(e: FormEvent) {
+    e.preventDefault();
+    if (!quickDraft || !quickDraft.nome.trim()) return;
+    setIsCreatingProduct(true);
+    try {
+      const newProd: Product = {
+        id: createId('prod'),
+        nome: quickDraft.nome.trim(),
+        categoria: quickDraft.categoria.trim() || 'Mercearia',
+        unidade: quickDraft.unidade.trim() || 'un',
+        estoqueAtual: 0,
+        estoqueMinimo: Math.max(0, quickDraft.estoqueMinimo),
+        custoMedio: Math.max(0, roundMoney(quickDraft.custo)),
+        ultimoCusto: Math.max(0, roundMoney(quickDraft.custo)),
+        precoVenda: Math.max(0, roundMoney(quickDraft.precoVenda)),
+        ativo: true,
+        atualizadoEm: getTodayISO(),
+      };
+
+      await saveProduct(newProd);
+
+      if (quickModalLineKey) {
+        setLines((prev) =>
+          prev.map((l) =>
+            l.key === quickModalLineKey
+              ? {
+                  ...l,
+                  tipo: 'produto',
+                  itemId: newProd.id,
+                  itemNome: newProd.nome,
+                  valorUnitario:
+                    l.valorUnitario > 0
+                      ? l.valorUnitario
+                      : mode === 'venda'
+                      ? newProd.precoVenda
+                      : newProd.ultimoCusto,
+                  isUnmatched: false,
+                }
+              : l
+          )
+        );
+      } else {
+        setLines((prev) => [
+          ...prev,
+          {
+            key: `l_${Date.now()}_${prev.length}`,
+            tipo: 'produto',
+            itemId: newProd.id,
+            itemNome: newProd.nome,
+            quantidade: 1,
+            valorUnitario:
+              mode === 'venda' ? newProd.precoVenda : newProd.ultimoCusto,
+            isUnmatched: false,
+          },
+        ]);
+      }
+
+      setQuickDraft(null);
+      setQuickModalLineKey(null);
+    } finally {
+      setIsCreatingProduct(false);
+    }
   }
 
   function addInstallmentRow() {
@@ -374,6 +493,10 @@ export function EntryPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (lines.some((l) => !l.itemId)) {
+      setOcrError('Associe ou cadastre todos os itens novos antes de salvar o lançamento.');
+      return;
+    }
     const validLines = lines.filter((l) => l.itemId && l.quantidade > 0);
     if (validLines.length === 0) return;
 
@@ -638,7 +761,7 @@ export function EntryPage() {
 
         {/* Itemized List */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
                 2. Itemização ({lines.length})
@@ -649,39 +772,59 @@ export function EntryPage() {
                   : 'Ao salvar, o estoque aumenta e o custo médio ponderado é recalculado.'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={addLine}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Adicionar Item
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openQuickProductModal()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <PackagePlus className="h-3.5 w-3.5" />
+                Novo Produto
+              </button>
+              <button
+                type="button"
+                onClick={addLine}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Adicionar Item
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3">
             {lines.map((line) => (
               <div
                 key={line.key}
-                className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:grid-cols-12 sm:items-end dark:border-slate-800 dark:bg-slate-950/50"
+                className={`grid grid-cols-1 gap-3 rounded-xl border p-3 sm:grid-cols-12 sm:items-end ${
+                  line.isUnmatched || !line.itemId
+                    ? 'border-amber-300 bg-amber-50/70 dark:border-amber-800 dark:bg-amber-950/20'
+                    : 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50'
+                }`}
               >
                 <div className="sm:col-span-5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                       Produto / Cesta
                     </label>
-                    {line.confidence !== undefined ? (
-                      <StatusBadge
-                        label={`IA ${Math.round(line.confidence * 100)}%`}
-                        variant={line.confidence >= 0.85 ? 'emerald' : 'amber'}
-                      />
-                    ) : null}
+                    <div className="flex items-center gap-1.5">
+                      {line.isUnmatched || !line.itemId ? (
+                        <StatusBadge label="Novo na lista" variant="amber" />
+                      ) : null}
+                      {line.confidence !== undefined ? (
+                        <StatusBadge
+                          label={`IA ${Math.round(line.confidence * 100)}%`}
+                          variant={line.confidence >= 0.85 ? 'emerald' : 'amber'}
+                        />
+                      ) : null}
+                    </div>
                   </div>
                   <select
-                    value={`${line.tipo}:${line.itemId}`}
+                    value={line.itemId ? `${line.tipo}:${line.itemId}` : ''}
                     onChange={(e) => updateLineSelection(line.key, e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
                   >
+                    <option value="">-- Selecione no catálogo ou crie abaixo --</option>
                     {mode === 'venda' && activeBaskets.length > 0 ? (
                       <optgroup label="Cestas Básicas (Kits)">
                         {activeBaskets.map((b) => (
@@ -699,6 +842,19 @@ export function EntryPage() {
                       ))}
                     </optgroup>
                   </select>
+                  {(line.isUnmatched || !line.itemId) && line.rawName ? (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+                      <span>Lido na foto: &ldquo;{line.rawName}&rdquo;</span>
+                      <button
+                        type="button"
+                        onClick={() => openQuickProductModal(line)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 font-semibold text-white transition hover:bg-amber-700"
+                      >
+                        <PackagePlus className="h-3 w-3" />
+                        Criar &ldquo;{line.rawName}&rdquo;
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="sm:col-span-2">
@@ -908,6 +1064,123 @@ export function EntryPage() {
           </button>
         </div>
       </form>
+
+      {quickDraft ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleQuickCreateProduct}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold">Cadastro Rápido de Produto</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickDraft(null);
+                  setQuickModalLineKey(null);
+                }}
+                aria-label="Fechar"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="col-span-2">
+                <label className="font-medium">Nome do Produto</label>
+                <input
+                  required
+                  autoFocus
+                  value={quickDraft.nome}
+                  onChange={(e) =>
+                    setQuickDraft({ ...quickDraft, nome: e.target.value })
+                  }
+                  placeholder="Ex: Biscoito Cream Cracker 400g"
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="font-medium">Categoria</label>
+                <input
+                  value={quickDraft.categoria}
+                  onChange={(e) =>
+                    setQuickDraft({ ...quickDraft, categoria: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="font-medium">Unidade</label>
+                <input
+                  value={quickDraft.unidade}
+                  onChange={(e) =>
+                    setQuickDraft({ ...quickDraft, unidade: e.target.value })
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="font-medium">Custo Base (R$)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={quickDraft.custo}
+                  onChange={(e) =>
+                    setQuickDraft({ ...quickDraft, custo: Number(e.target.value) })
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+
+              <div>
+                <label className="font-medium">Preço Venda (R$)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={quickDraft.precoVenda}
+                  onChange={(e) =>
+                    setQuickDraft({
+                      ...quickDraft,
+                      precoVenda: Number(e.target.value),
+                    })
+                  }
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickDraft(null);
+                  setQuickModalLineKey(null);
+                }}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium dark:border-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={isCreatingProduct}
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {isCreatingProduct ? 'Salvando...' : 'Criar e Usar na Nota'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

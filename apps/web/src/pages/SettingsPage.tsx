@@ -5,9 +5,18 @@ import {
   Database,
   Download,
   ExternalLink,
+  FileSpreadsheet,
+  Printer,
   RotateCcw,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import {
+  buildMonthlyClosingCsv,
+  buildMonthlyClosingData,
+  buildMonthlyClosingHtml,
+  downloadCsvFile,
+  openPrintableReport,
+} from '../lib/reports';
 import { pingAppsScript } from '../services/storageService';
 import type { AppMode } from '../types';
 
@@ -74,6 +83,36 @@ export function SettingsPage() {
     a.download = `cestagestao-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  }
+
+  function handleExportClosingCsv() {
+    const ym = new Date().toISOString().slice(0, 7);
+    const data = buildMonthlyClosingData(
+      snapshot.sales,
+      snapshot.saleItems,
+      snapshot.purchases,
+      snapshot.installments,
+      ym
+    );
+    downloadCsvFile(`fechamento-${ym}.csv`, buildMonthlyClosingCsv(data));
+    showToast('Fechamento mensal CSV exportado.');
+  }
+
+  function handleOpenClosingPdf() {
+    const ym = new Date().toISOString().slice(0, 7);
+    const data = buildMonthlyClosingData(
+      snapshot.sales,
+      snapshot.saleItems,
+      snapshot.purchases,
+      snapshot.installments,
+      ym
+    );
+    const opened = openPrintableReport(
+      buildMonthlyClosingHtml(settings.companyName, data)
+    );
+    if (!opened) {
+      showToast('Permita pop-ups para visualizar o PDF/Impressão.');
+    }
   }
 
   return (
@@ -239,11 +278,27 @@ export function SettingsPage() {
         </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-sm font-bold">Backup & Dados Demo</h2>
+          <h2 className="text-sm font-bold">Fechamento, Backup & Demo</h2>
           <p className="mt-1 text-xs text-slate-500">
-            Baixe uma cópia em JSON dos dados atuais ou restaure os exemplos do Modo Demo.
+            Exporte o fechamento do mês (Excel/PDF), baixe um backup JSON ou restaure o Demo.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleExportClosingCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              Fechamento CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenClosingPdf}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Fechamento PDF
+            </button>
             <button
               type="button"
               onClick={handleExportJson}
