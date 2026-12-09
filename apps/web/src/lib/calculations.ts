@@ -808,3 +808,52 @@ export function computePeriodHighlights(
   };
 }
 
+export function addDaysToISO(baseISO: string, days: number): string {
+  const safeBase = baseISO && /^\d{4}-\d{2}-\d{2}$/.test(baseISO) ? baseISO : '';
+  const d = safeBase ? new Date(`${safeBase}T12:00:00`) : new Date();
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+}
+
+export interface PresetInstallmentItem {
+  numeroParcela: number;
+  presetDays: number;
+  dataPrevista: string;
+  valorPrevisto: number;
+}
+
+/**
+ * Gera uma data por parcela usando prazos predefinidos (30, 60, 90 dias, etc.).
+ * Ex: R$ 200 em 2x com 30 dias -> 1ª em 30 dias (R$ 100) e 2ª em 60 dias (R$ 100).
+ */
+export function buildPresetInstallmentSchedule(
+  baseDateISO: string,
+  count: number,
+  firstDueDays: number,
+  remainingAmount: number
+): PresetInstallmentItem[] {
+  const safeCount = Math.max(1, Math.round(count));
+  const safeRemaining = Math.max(0, roundMoney(remainingAmount));
+  const effectiveFirst = firstDueDays === 0 && safeCount > 1 ? 30 : Math.max(0, firstDueDays);
+  const each = roundMoney(safeRemaining / safeCount);
+
+  const items: PresetInstallmentItem[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    const days = effectiveFirst + i * 30;
+    const val =
+      i === safeCount - 1
+        ? roundMoney(safeRemaining - each * (safeCount - 1))
+        : each;
+    items.push({
+      numeroParcela: i + 1,
+      presetDays: days,
+      dataPrevista: addDaysToISO(baseDateISO, days),
+      valorPrevisto: Math.max(0, val),
+    });
+  }
+  return items;
+}
+

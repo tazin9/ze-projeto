@@ -3,6 +3,7 @@ import {
   applyInstallmentPayment,
   applyPurchaseToProducts,
   applySaleToProducts,
+  buildPresetInstallmentSchedule,
   buildWhatsAppReminderUrl,
   calculateBasketCost,
   calculateBuildableBaskets,
@@ -326,5 +327,26 @@ describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
     expect(highlights.highestProfit?.itemId).toBe('c_basica');
     expect(highlights.worstProduct?.itemId).toBe('p_arroz');
     expect(highlights.bestClient?.name).toBe('Ana');
+  });
+
+  it('gera datas predefinidas (30/60/90 dias) por parcela corretamente', () => {
+    const sched2x = buildPresetInstallmentSchedule('2026-12-09', 2, 30, 200);
+    expect(sched2x).toHaveLength(2);
+    expect(sched2x[0]).toMatchObject({
+      numeroParcela: 1,
+      presetDays: 30,
+      dataPrevista: '2027-01-08',
+      valorPrevisto: 100,
+    });
+    expect(sched2x[1]).toMatchObject({
+      numeroParcela: 2,
+      presetDays: 60,
+      dataPrevista: '2027-02-07',
+      valorPrevisto: 100,
+    });
+
+    const sched3x = buildPresetInstallmentSchedule('2026-12-09', 3, 30, 100);
+    expect(sched3x.map((s) => s.presetDays)).toEqual([30, 60, 90]);
+    expect(sched3x.reduce((s, x) => s + x.valorPrevisto, 0)).toBe(100);
   });
 });

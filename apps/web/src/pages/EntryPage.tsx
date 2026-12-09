@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -11,7 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { calculateBasketCost, roundMoney } from '../lib/calculations';
+import {
+  addDaysToISO,
+  buildPresetInstallmentSchedule,
+  calculateBasketCost,
+  roundMoney,
+} from '../lib/calculations';
 import { createId, formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
 import type { EntryOrigin, PaymentMethod, Product } from '../types';
@@ -31,9 +36,20 @@ interface DraftLine {
 
 interface DraftInstallment {
   key: string;
+  presetDays: number | 'custom';
   dataPrevista: string;
   valorPrevisto: number;
 }
+
+const PRESET_DAY_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 0, label: 'Hoje' },
+  { value: 30, label: '30 dias' },
+  { value: 60, label: '60 dias' },
+  { value: 90, label: '90 dias' },
+  { value: 120, label: '120 dias' },
+  { value: 150, label: '150 dias' },
+  { value: 180, label: '180 dias' },
+];
 
 export function EntryPage() {
   const {
@@ -54,7 +70,7 @@ export function EntryPage() {
   const [partyPhone, setPartyPhone] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const [installmentCount, setInstallmentCount] = useState<number>(1);
-  const [possiblePaymentDate, setPossiblePaymentDate] = useState<string>('');
+  const [firstDueDays, setFirstDueDays] = useState<number>(0);
   const [initialPaid, setInitialPaid] = useState<number>(0);
   const [notes, setNotes] = useState('');
 
@@ -66,8 +82,9 @@ export function EntryPage() {
   const [lines, setLines] = useState<DraftLine[]>([]);
 
   const [installments, setInstallments] = useState<DraftInstallment[]>([
-    { key: 'inst_1', dataPrevista: getTodayISO(), valorPrevisto: 0 },
+    { key: 'inst_1', presetDays: 0, dataPrevista: getTodayISO(), valorPrevisto: 0 },
   ]);
+  const [hasCustomInstallments, setHasCustomInstallments] = useState(false);
 
   const [quickModalLineKey, setQuickModalLineKey] = useState<string | null>(null);
   const [quickDraft, setQuickDraft] = useState<{
@@ -93,6 +110,25 @@ export function EntryPage() {
     () => roundMoney(lines.reduce((s, l) => s + l.quantidade * l.valorUnitario, 0)),
     [lines]
   );
+
+  useEffect(() => {
+    if (mode !== 'venda' || hasCustomInstallments) return;
+    const remaining = Math.max(0, roundMoney(totalAmount - initialPaid));
+    const generated = buildPresetInstallmentSchedule(
+      date,
+      installmentCount,
+      firstDueDays,
+      remaining
+    );
+    setInstallments(
+      generated.map((g, idx) => ({
+        key: `auto_${idx}_${g.presetDays}`,
+        presetDays: g.presetDays,
+        dataPrevista: g.dataPrevista,
+        valorPrevisto: g.valorPrevisto,
+      }))
+    );
+  }, [mode, totalAmount, initialPaid, date, installmentCount, firstDueDays, hasCustomInstallments]);
 
   const estimatedProfit = useMemo(() => {
     if (mode !== 'venda') return 0;
@@ -177,11 +213,13 @@ export function EntryPage() {
       }
 
       if (result.dueDates && result.dueDates.length > 0) {
+        setHasCustomInstallments(true);
         setInstallmentCount(result.dueDates.length);
-        setPossiblePaymentDate(result.dueDates[0].date || '');
+        setFirstDueDays(30);
         setInstallments(
           result.dueDates.map((d, idx) => ({
             key: `inst_${idx}_${Date.now()}`,
+            presetDays: 'custom',
             dataPrevista: d.date || getTodayISO(),
             valorPrevisto: roundMoney(d.amount || 0),
           }))
@@ -235,11 +273,13 @@ export function EntryPage() {
         })
       );
       if (result.dueDates.length > 0) {
+        setHasCustomInstallments(true);
         setInstallmentCount(result.dueDates.length);
-        setPossiblePaymentDate(result.dueDates[0].date || '');
+        setFirstDueDays(30);
         setInstallments(
           result.dueDates.map((d, idx) => ({
             key: `sim_i_${idx}`,
+            presetDays: 'custom',
             dataPrevista: d.date,
             valorPrevisto: d.amount,
           }))
@@ -406,61 +446,40 @@ export function EntryPage() {
   }
 
   function addInstallmentRow() {
+    setHasCustomInstallments(true);
     const pendingTotal = Math.max(0, roundMoney(totalAmount - initialPaid));
     const currentSum = installments.reduce((s, i) => s + i.valorPrevisto, 0);
     const remaining = Math.max(0, roundMoney(pendingTotal - currentSum));
+    const nextDays = (installments.length + 1) * 30;
     setInstallments((prev) => [
       ...prev,
       {
         key: `inst_${Date.now()}_${prev.length}`,
-        dataPrevista: getTodayISO(),
+        presetDays: PRESET_DAY_OPTIONS.some((o) => o.value === nextDays) ? nextDays : 'custom',
+        dataPrevista: addDaysToISO(date, nextDays),
         valorPrevisto: remaining,
       },
     ]);
   }
 
-  function buildSchedule(
-    count: number,
-    firstDateISO: string,
-    remainingAmount: number
-  ): DraftInstallment[] {
-    const safeCount = Math.max(1, count);
-    const each = roundMoney(remainingAmount / safeCount);
-    const baseDate = firstDateISO ? new Date(`${firstDateISO}T12:00:00`) : new Date();
-    const next: DraftInstallment[] = [];
-    for (let i = 0; i < safeCount; i++) {
-      const d = new Date(baseDate.getTime());
-      d.setDate(d.getDate() + i * 30);
-      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-        d.getDate()
-      ).padStart(2, '0')}`;
-      const val =
-        i === safeCount - 1
-          ? roundMoney(remainingAmount - each * (safeCount - 1))
-          : each;
-      next.push({
-        key: `sched_${i}_${Date.now()}`,
-        dataPrevista: iso,
-        valorPrevisto: Math.max(0, val),
-      });
-    }
-    return next;
-  }
-
-  function syncScheduleFromInputs(
-    nextCount: number,
-    nextDueDate: string,
-    nextInitialPaid = initialPaid
-  ) {
-    const remaining = Math.max(0, roundMoney(totalAmount - nextInitialPaid));
-    setInstallments(buildSchedule(nextCount, nextDueDate, remaining));
-  }
-
-  function splitEquallyInInstallments(count: number) {
-    setInstallmentCount(count);
+  function applySchedulePreset(nextCount: number, nextFirstDays: number) {
+    setHasCustomInstallments(false);
+    setInstallmentCount(nextCount);
+    setFirstDueDays(nextFirstDays);
     const remaining = Math.max(0, roundMoney(totalAmount - initialPaid));
+    const generated = buildPresetInstallmentSchedule(
+      date,
+      nextCount,
+      nextFirstDays,
+      remaining
+    );
     setInstallments(
-      buildSchedule(count, possiblePaymentDate || getTodayISO(), remaining)
+      generated.map((g, idx) => ({
+        key: `sched_${idx}_${Date.now()}`,
+        presetDays: g.presetDays,
+        dataPrevista: g.dataPrevista,
+        valorPrevisto: g.valorPrevisto,
+      }))
     );
   }
 
@@ -502,9 +521,10 @@ export function EntryPage() {
           : [];
 
       if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
-        cleanInstallments = buildSchedule(
+        cleanInstallments = buildPresetInstallmentSchedule(
+          date,
           installmentCount,
-          possiblePaymentDate || date,
+          firstDueDays || 30,
           pending
         ).map((inst) => ({
           dataPrevista: inst.dataPrevista,
@@ -513,11 +533,19 @@ export function EntryPage() {
       }
 
       const scheduleNoteParts: string[] = [];
-      if (installmentCount > 1) scheduleNoteParts.push(`${installmentCount}x`);
-      if (possiblePaymentDate) {
-        scheduleNoteParts.push(`Prev. pagto: ${formatDateBR(possiblePaymentDate)}`);
+      if (installmentCount > 1 || firstDueDays > 0) {
+        const daysLabel = installments
+          .map((inst) =>
+            inst.presetDays === 'custom'
+              ? formatDateBR(inst.dataPrevista)
+              : inst.presetDays === 0
+              ? 'Hoje'
+              : `${inst.presetDays}d`
+          )
+          .join('/');
+        scheduleNoteParts.push(`${installments.length}x (${daysLabel})`);
       }
-      const combinedNotes = [notes.trim(), scheduleNoteParts.join(' · ')]
+      const combinedNotes = [notes.trim(), ...scheduleNoteParts]
         .filter(Boolean)
         .join(' | ');
 
@@ -723,9 +751,9 @@ export function EntryPage() {
                     onChange={(e) => {
                       const nextMethod = e.target.value as PaymentMethod;
                       setPaymentMethod(nextMethod);
-                      if (nextMethod === 'fiado') {
-                        syncScheduleFromInputs(installmentCount, possiblePaymentDate);
-                      }
+                      const nextFirst =
+                        nextMethod === 'fiado' && firstDueDays === 0 ? 30 : firstDueDays;
+                      applySchedulePreset(installmentCount, nextFirst);
                     }}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   >
@@ -745,34 +773,38 @@ export function EntryPage() {
                     value={installmentCount}
                     onChange={(e) => {
                       const nextCount = Number(e.target.value);
-                      setInstallmentCount(nextCount);
-                      syncScheduleFromInputs(nextCount, possiblePaymentDate);
+                      const nextFirst =
+                        nextCount > 1 && firstDueDays === 0 ? 30 : firstDueDays;
+                      applySchedulePreset(nextCount, nextFirst);
                     }}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                   >
                     {Array.from({ length: 12 }, (_, idx) => idx + 1).map((n) => (
                       <option key={n} value={n}>
-                        {n === 1 ? '1x (À vista)' : `${n}x`}
+                        {n === 1 ? '1x (À vista / única)' : `${n}x`}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
-                  <label htmlFor="entry-due-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Data de Possível Pagamento
+                  <label htmlFor="entry-due-preset" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Prazo de Pagamento
                   </label>
-                  <input
-                    id="entry-due-date"
-                    type="date"
-                    value={possiblePaymentDate}
+                  <select
+                    id="entry-due-preset"
+                    value={firstDueDays}
                     onChange={(e) => {
-                      const nextDue = e.target.value;
-                      setPossiblePaymentDate(nextDue);
-                      syncScheduleFromInputs(installmentCount, nextDue);
+                      const nextFirst = Number(e.target.value);
+                      applySchedulePreset(installmentCount, nextFirst);
                     }}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-                  />
+                  >
+                    <option value={0}>Hoje (À vista)</option>
+                    <option value={30}>30 dias</option>
+                    <option value={60}>60 dias</option>
+                    <option value={90}>90 dias</option>
+                  </select>
                 </div>
               </>
             ) : (
@@ -974,105 +1006,159 @@ export function EntryPage() {
           </div>
         </section>
 
-        {/* Fiado Schedule */}
-        {mode === 'venda' && paymentMethod === 'fiado' ? (
+        {/* Datas de Pagamento / Fiado */}
+        {mode === 'venda' &&
+        (paymentMethod === 'fiado' || installmentCount > 1 || firstDueDays > 0) ? (
           <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-xs dark:border-amber-900/50 dark:bg-amber-950/20">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                  3. Programação do Fiado
+                  3. Datas de Pagamento ({installments.length}x)
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Informe se houve entrada hoje e as datas previstas de pagamento.
+                  Prazos gerados automaticamente (ex.: 30, 60, 90 dias). Ajuste qualquer parcela se precisar.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => splitEquallyInInstallments(2)}
+                  onClick={() => applySchedulePreset(2, firstDueDays || 30)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
                 >
-                  Dividir 2x
+                  2x (30/60d)
                 </button>
                 <button
                   type="button"
-                  onClick={() => splitEquallyInInstallments(3)}
+                  onClick={() => applySchedulePreset(3, firstDueDays || 30)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
                 >
-                  Dividir 3x
+                  3x (30/60/90d)
                 </button>
                 <button
                   type="button"
                   onClick={addInstallmentRow}
                   className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white dark:bg-emerald-600"
                 >
-                  + Data
+                  + Parcela
                 </button>
               </div>
             </div>
 
-            <div className="mb-4 max-w-xs">
-              <label htmlFor="entry-initial-paid" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Entrada paga na hora (R$)
-              </label>
-              <input
-                id="entry-initial-paid"
-                type="number"
-                min="0"
-                step="0.01"
-                value={initialPaid}
-                onChange={(e) => setInitialPaid(Number(e.target.value))}
-                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-900"
-              />
-            </div>
+            {paymentMethod === 'fiado' ? (
+              <div className="mb-4 max-w-xs">
+                <label htmlFor="entry-initial-paid" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Entrada paga na hora (R$)
+                </label>
+                <input
+                  id="entry-initial-paid"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={initialPaid}
+                  onChange={(e) => setInitialPaid(Number(e.target.value))}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                />
+              </div>
+            ) : null}
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {installments.map((inst, idx) => (
-                <div key={inst.key} className="flex flex-wrap items-center gap-3">
-                  <span className="w-16 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <div
+                  key={inst.key}
+                  className="flex flex-wrap items-center gap-2.5 rounded-xl border border-amber-200/70 bg-white/80 p-2.5 dark:border-amber-900/40 dark:bg-slate-900/70"
+                >
+                  <span className="w-20 text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Parcela {idx + 1}
                   </span>
-                  <input
-                    type="date"
-                    value={inst.dataPrevista}
+
+                  <select
+                    aria-label={`Prazo da parcela ${idx + 1}`}
+                    value={String(inst.presetDays)}
                     onChange={(e) => {
-                      const val = e.target.value;
-                      setInstallments((prev) =>
-                        prev.map((row) =>
-                          row.key === inst.key ? { ...row, dataPrevista: val } : row
-                        )
-                      );
-                    }}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={inst.valorPrevisto}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      setInstallments((prev) =>
-                        prev.map((row) =>
-                          row.key === inst.key ? { ...row, valorPrevisto: val } : row
-                        )
-                      );
-                    }}
-                    className="w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-900"
-                  />
-                  {installments.length > 1 ? (
-                    <button
-                      type="button"
-                      onClick={() =>
+                      const raw = e.target.value;
+                      setHasCustomInstallments(true);
+                      if (raw === 'custom') {
                         setInstallments((prev) =>
-                          prev.filter((row) => row.key !== inst.key)
-                        )
+                          prev.map((row) =>
+                            row.key === inst.key ? { ...row, presetDays: 'custom' } : row
+                          )
+                        );
+                        return;
                       }
-                      className="text-xs text-rose-600 hover:underline"
-                    >
-                      Remover
-                    </button>
-                  ) : null}
+                      const days = Number(raw);
+                      const nextDate = addDaysToISO(date, days);
+                      setInstallments((prev) =>
+                        prev.map((row) =>
+                          row.key === inst.key
+                            ? { ...row, presetDays: days, dataPrevista: nextDate }
+                            : row
+                        )
+                      );
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    {PRESET_DAY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                    <option value="custom">Outra data...</option>
+                  </select>
+
+                  {inst.presetDays === 'custom' ? (
+                    <input
+                      type="date"
+                      value={inst.dataPrevista}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setHasCustomInstallments(true);
+                        setInstallments((prev) =>
+                          prev.map((row) =>
+                            row.key === inst.key ? { ...row, dataPrevista: val } : row
+                          )
+                        );
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  ) : (
+                    <span className="text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                      ({formatDateBR(inst.dataPrevista)})
+                    </span>
+                  )}
+
+                  <div className="ml-auto flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      aria-label={`Valor da parcela ${idx + 1}`}
+                      value={inst.valorPrevisto}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setHasCustomInstallments(true);
+                        setInstallments((prev) =>
+                          prev.map((row) =>
+                            row.key === inst.key ? { ...row, valorPrevisto: val } : row
+                          )
+                        );
+                      }}
+                      className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums dark:border-slate-700 dark:bg-slate-950"
+                    />
+                    {installments.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHasCustomInstallments(true);
+                          setInstallments((prev) =>
+                            prev.filter((row) => row.key !== inst.key)
+                          );
+                        }}
+                        className="text-xs text-rose-600 hover:underline"
+                      >
+                        Remover
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
               ))}
             </div>
