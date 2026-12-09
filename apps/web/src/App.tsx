@@ -6,6 +6,8 @@ import { InventoryPage } from './pages/InventoryPage';
 import { CreditPage } from './pages/CreditPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { SummariesPage } from './pages/SummariesPage';
+import { ClientsPage } from './pages/ClientsPage';
+import { SuppliersPage } from './pages/SuppliersPage';
 import { SettingsPage } from './pages/SettingsPage';
 
 function ActiveScreen() {
@@ -24,6 +26,10 @@ function ActiveScreen() {
       return <HistoryPage />;
     case 'summaries':
       return <SummariesPage />;
+    case 'clients':
+      return <ClientsPage />;
+    case 'suppliers':
+      return <SuppliersPage />;
     case 'settings':
       return <SettingsPage />;
     default:

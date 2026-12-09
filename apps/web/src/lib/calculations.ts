@@ -3,6 +3,8 @@ import type {
   CreditInstallment,
   InstallmentStatus,
   Product,
+  Purchase,
+  PurchaseItem,
   Sale,
   SaleItem,
 } from '../types';
@@ -493,5 +495,316 @@ export function compareMonths(
       : null;
 
   return { monthA, monthB, revenueDeltaPct, profitDeltaPct };
+}
+
+export interface ClientTopItem {
+  itemId: string;
+  itemNome: string;
+  tipo: 'produto' | 'cesta';
+  quantidade: number;
+  subtotal: number;
+}
+
+export interface ClientSummary {
+  name: string;
+  phone: string;
+  totalSpent: number;
+  totalProfit: number;
+  salesCount: number;
+  avgTicket: number;
+  openCredit: number;
+  overdueCredit: number;
+  lastPurchaseDate: string;
+  topItems: ClientTopItem[];
+  sales: Sale[];
+}
+
+export function computeClientSummaries(
+  sales: Sale[],
+  saleItems: SaleItem[],
+  installments: CreditInstallment[],
+  todayISO: string
+): ClientSummary[] {
+  const byClient = new Map<
+    string,
+    {
+      name: string;
+      phone: string;
+      totalSpent: number;
+      totalProfit: number;
+      salesCount: number;
+      openCredit: number;
+      overdueCredit: number;
+      lastPurchaseDate: string;
+      itemsMap: Map<string, ClientTopItem>;
+      sales: Sale[];
+    }
+  >();
+
+  const saleToClient = new Map<string, string>();
+
+  for (const sale of sales) {
+    const displayName = sale.clienteNome.trim() || 'Consumidor Final';
+    const key = displayName.toLowerCase();
+    saleToClient.set(sale.id, key);
+
+    const existing = byClient.get(key) ?? {
+      name: displayName,
+      phone: sale.clienteTelefone || '',
+      totalSpent: 0,
+      totalProfit: 0,
+      salesCount: 0,
+      openCredit: 0,
+      overdueCredit: 0,
+      lastPurchaseDate: sale.data,
+      itemsMap: new Map(),
+      sales: [] as Sale[],
+    };
+
+    if (!existing.phone && sale.clienteTelefone) {
+      existing.phone = sale.clienteTelefone;
+    }
+    if (sale.data > existing.lastPurchaseDate) {
+      existing.lastPurchaseDate = sale.data;
+    }
+    existing.totalSpent = roundMoney(existing.totalSpent + sale.valorTotal);
+    existing.totalProfit = roundMoney(existing.totalProfit + sale.lucroTotal);
+    existing.salesCount += 1;
+    existing.sales.push(sale);
+
+    byClient.set(key, existing);
+  }
+
+  for (const item of saleItems) {
+    const clientKey = saleToClient.get(item.vendaId);
+    if (!clientKey) continue;
+    const entry = byClient.get(clientKey);
+    if (!entry) continue;
+    const itemKey = `${item.tipo}:${item.itemId}`;
+    const prev = entry.itemsMap.get(itemKey) ?? {
+      itemId: item.itemId,
+      itemNome: item.itemNome,
+      tipo: item.tipo,
+      quantidade: 0,
+      subtotal: 0,
+    };
+    prev.quantidade = roundMoney(prev.quantidade + item.quantidade);
+    prev.subtotal = roundMoney(prev.subtotal + item.subtotal);
+    entry.itemsMap.set(itemKey, prev);
+  }
+
+  for (const inst of installments) {
+    const key = (inst.clienteNome.trim() || 'Consumidor Final').toLowerCase();
+    const entry = byClient.get(key);
+    if (!entry) continue;
+    const pending = roundMoney(Math.max(0, inst.valorPrevisto - inst.valorPago));
+    if (pending <= 0.01) continue;
+    entry.openCredit = roundMoney(entry.openCredit + pending);
+    if (computeInstallmentStatus(inst, todayISO) === 'Atrasado') {
+      entry.overdueCredit = roundMoney(entry.overdueCredit + pending);
+    }
+  }
+
+  return Array.from(byClient.values())
+    .map((entry) => ({
+      name: entry.name,
+      phone: entry.phone,
+      totalSpent: entry.totalSpent,
+      totalProfit: entry.totalProfit,
+      salesCount: entry.salesCount,
+      avgTicket:
+        entry.salesCount > 0 ? roundMoney(entry.totalSpent / entry.salesCount) : 0,
+      openCredit: entry.openCredit,
+      overdueCredit: entry.overdueCredit,
+      lastPurchaseDate: entry.lastPurchaseDate,
+      topItems: Array.from(entry.itemsMap.values()).sort(
+        (a, b) => b.quantidade - a.quantidade || b.subtotal - a.subtotal
+      ),
+      sales: entry.sales.slice().sort((a, b) => b.data.localeCompare(a.data)),
+    }))
+    .sort((a, b) => b.totalSpent - a.totalSpent);
+}
+
+export interface SupplierTopItem {
+  produtoId: string;
+  produtoNome: string;
+  quantidade: number;
+  subtotal: number;
+  avgUnitCost: number;
+}
+
+export interface SupplierSummary {
+  name: string;
+  totalPurchased: number;
+  purchaseCount: number;
+  avgTicket: number;
+  lastPurchaseDate: string;
+  topItems: SupplierTopItem[];
+  purchases: Purchase[];
+}
+
+export function computeSupplierSummaries(
+  purchases: Purchase[],
+  purchaseItems: PurchaseItem[]
+): SupplierSummary[] {
+  const bySupplier = new Map<
+    string,
+    {
+      name: string;
+      totalPurchased: number;
+      purchaseCount: number;
+      lastPurchaseDate: string;
+      itemsMap: Map<string, { produtoId: string; produtoNome: string; quantidade: number; subtotal: number }>;
+      purchases: Purchase[];
+    }
+  >();
+
+  const purchaseToSupplier = new Map<string, string>();
+
+  for (const purchase of purchases) {
+    const displayName = purchase.fornecedor.trim() || 'Fornecedor avulso';
+    const key = displayName.toLowerCase();
+    purchaseToSupplier.set(purchase.id, key);
+
+    const existing = bySupplier.get(key) ?? {
+      name: displayName,
+      totalPurchased: 0,
+      purchaseCount: 0,
+      lastPurchaseDate: purchase.data,
+      itemsMap: new Map(),
+      purchases: [] as Purchase[],
+    };
+
+    if (purchase.data > existing.lastPurchaseDate) {
+      existing.lastPurchaseDate = purchase.data;
+    }
+    existing.totalPurchased = roundMoney(existing.totalPurchased + purchase.valorTotal);
+    existing.purchaseCount += 1;
+    existing.purchases.push(purchase);
+    bySupplier.set(key, existing);
+  }
+
+  for (const item of purchaseItems) {
+    const supKey = purchaseToSupplier.get(item.compraId);
+    if (!supKey) continue;
+    const entry = bySupplier.get(supKey);
+    if (!entry) continue;
+    const prev = entry.itemsMap.get(item.produtoId) ?? {
+      produtoId: item.produtoId,
+      produtoNome: item.produtoNome,
+      quantidade: 0,
+      subtotal: 0,
+    };
+    prev.quantidade = roundMoney(prev.quantidade + item.quantidade);
+    prev.subtotal = roundMoney(prev.subtotal + item.subtotal);
+    entry.itemsMap.set(item.produtoId, prev);
+  }
+
+  return Array.from(bySupplier.values())
+    .map((entry) => ({
+      name: entry.name,
+      totalPurchased: entry.totalPurchased,
+      purchaseCount: entry.purchaseCount,
+      avgTicket:
+        entry.purchaseCount > 0
+          ? roundMoney(entry.totalPurchased / entry.purchaseCount)
+          : 0,
+      lastPurchaseDate: entry.lastPurchaseDate,
+      topItems: Array.from(entry.itemsMap.values())
+        .map((it) => ({
+          ...it,
+          avgUnitCost: it.quantidade > 0 ? roundMoney(it.subtotal / it.quantidade) : 0,
+        }))
+        .sort((a, b) => b.subtotal - a.subtotal),
+      purchases: entry.purchases.slice().sort((a, b) => b.data.localeCompare(a.data)),
+    }))
+    .sort((a, b) => b.totalPurchased - a.totalPurchased);
+}
+
+export interface PeriodHighlights {
+  salesCount: number;
+  faturamento: number;
+  lucro: number;
+  avgTicket: number;
+  overallMargin: number;
+  bestSellingByQty: ProductProfitRow | null;
+  highestProfit: ProductProfitRow | null;
+  highestMargin: ProductProfitRow | null;
+  worstProduct: ProductProfitRow | null;
+  bestClient: { name: string; totalSpent: number; salesCount: number } | null;
+}
+
+export function computePeriodHighlights(
+  sales: Sale[],
+  saleItems: SaleItem[],
+  periodStartISO: string | null
+): PeriodHighlights {
+  const filteredSales = periodStartISO
+    ? sales.filter((s) => s.data >= periodStartISO)
+    : sales;
+
+  const faturamento = roundMoney(filteredSales.reduce((s, x) => s + x.valorTotal, 0));
+  const lucro = roundMoney(filteredSales.reduce((s, x) => s + x.lucroTotal, 0));
+  const salesCount = filteredSales.length;
+  const avgTicket = salesCount > 0 ? roundMoney(faturamento / salesCount) : 0;
+  const overallMargin = faturamento > 0 ? roundMoney((lucro / faturamento) * 100) : 0;
+
+  const ranking = computeProductProfitRanking(saleItems, sales, periodStartISO);
+
+  const bestSellingByQty =
+    ranking.length > 0
+      ? ranking.reduce((best, curr) =>
+          curr.quantidadeVendida > best.quantidadeVendida ? curr : best
+        )
+      : null;
+
+  const highestProfit = ranking[0] ?? null;
+
+  const highestMargin =
+    ranking.length > 0
+      ? ranking.reduce((best, curr) =>
+          curr.margemPercent > best.margemPercent ? curr : best
+        )
+      : null;
+
+  const worstProduct =
+    ranking.length > 0
+      ? ranking.reduce((worst, curr) =>
+          curr.lucroTotal < worst.lucroTotal ? curr : worst
+        )
+      : null;
+
+  const clientTotals = new Map<
+    string,
+    { name: string; totalSpent: number; salesCount: number }
+  >();
+  for (const s of filteredSales) {
+    const displayName = s.clienteNome.trim() || 'Consumidor Final';
+    const key = displayName.toLowerCase();
+    const prev = clientTotals.get(key) ?? {
+      name: displayName,
+      totalSpent: 0,
+      salesCount: 0,
+    };
+    prev.totalSpent = roundMoney(prev.totalSpent + s.valorTotal);
+    prev.salesCount += 1;
+    clientTotals.set(key, prev);
+  }
+  const bestClient =
+    Array.from(clientTotals.values()).sort((a, b) => b.totalSpent - a.totalSpent)[0] ??
+    null;
+
+  return {
+    salesCount,
+    faturamento,
+    lucro,
+    avgTicket,
+    overallMargin,
+    bestSellingByQty,
+    highestProfit,
+    highestMargin,
+    worstProduct,
+    bestClient,
+  };
 }
 

@@ -8,14 +8,25 @@ import {
   calculateBuildableBaskets,
   calculateWeightedAverageCost,
   compareMonths,
+  computeClientSummaries,
   computeDashboardMetrics,
   computeInstallmentStatus,
   computePaymentMethodBreakdown,
+  computePeriodHighlights,
   computeProductProfitRanking,
   computeSeasonalitySeries,
+  computeSupplierSummaries,
   computeTypeSplit,
 } from './calculations';
-import type { BasketItem, CreditInstallment, Product, Sale, SaleItem } from '../types';
+import type {
+  BasketItem,
+  CreditInstallment,
+  Product,
+  Purchase,
+  PurchaseItem,
+  Sale,
+  SaleItem,
+} from '../types';
 
 const sampleProducts: Product[] = [
   {
@@ -276,5 +287,44 @@ describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
     expect(cmp.monthB.faturamento).toBe(200);
     expect(cmp.revenueDeltaPct).toBe(50);
     expect(cmp.profitDeltaPct).toBe(50);
+  });
+
+  it('agrega clientes, fornecedores e destaques do período', () => {
+    const clients = computeClientSummaries(sales, saleItems, [], '2026-10-01');
+    expect(clients[0].name).toBe('Ana');
+    expect(clients[0].totalSpent).toBe(300);
+    expect(clients[0].topItems[0].itemNome).toBe('Cesta Básica P');
+
+    const purchases: Purchase[] = [
+      {
+        id: 'c1',
+        data: '2026-09-01',
+        fornecedor: 'Atacadão',
+        valorTotal: 400,
+        observacao: '',
+        origem: 'manual',
+      },
+    ];
+    const purchaseItems: PurchaseItem[] = [
+      {
+        id: 'ci1',
+        compraId: 'c1',
+        produtoId: 'p_arroz',
+        produtoNome: 'Arroz 5kg',
+        quantidade: 20,
+        custoUnitario: 20,
+        subtotal: 400,
+      },
+    ];
+    const suppliers = computeSupplierSummaries(purchases, purchaseItems);
+    expect(suppliers[0].name).toBe('Atacadão');
+    expect(suppliers[0].totalPurchased).toBe(400);
+    expect(suppliers[0].topItems[0].avgUnitCost).toBe(20);
+
+    const highlights = computePeriodHighlights(sales, saleItems, null);
+    expect(highlights.bestSellingByQty?.itemId).toBe('p_arroz');
+    expect(highlights.highestProfit?.itemId).toBe('c_basica');
+    expect(highlights.worstProduct?.itemId).toBe('p_arroz');
+    expect(highlights.bestClient?.name).toBe('Ana');
   });
 });

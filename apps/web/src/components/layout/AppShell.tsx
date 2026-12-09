@@ -12,6 +12,8 @@ import {
   Settings,
   ShoppingBasket,
   Sun,
+  Truck,
+  Users,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -32,6 +34,8 @@ const ALL_MENU_ITEMS: NavItem[] = [
   { id: 'credit', label: 'Fiado', mobileLabel: 'Fiado', icon: BookOpenCheck },
   { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
   { id: 'summaries', label: 'Resumos & Comparações', mobileLabel: 'Resumos', icon: BarChart3 },
+  { id: 'clients', label: 'Clientes', mobileLabel: 'Clientes', icon: Users },
+  { id: 'suppliers', label: 'Fornecedores', mobileLabel: 'Fornec.', icon: Truck },
   { id: 'settings', label: 'Configurações', mobileLabel: 'Config', icon: Settings },
 ];
 
