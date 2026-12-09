@@ -25,12 +25,19 @@ import {
 } from '../lib/reports';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
+import { DetailModal } from '../components/ui/DetailModal';
+import type { PurchaseItem, SaleItem } from '../types';
 
 export function HistoryPage() {
   const { snapshot, settings, showToast } = useApp();
   const [tab, setTab] = useState<'vendas' | 'compras'>('vendas');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [detailEntry, setDetailEntry] = useState<
+    | { kind: 'sale'; item: SaleItem; saleDate: string; party: string }
+    | { kind: 'purchase'; item: PurchaseItem; purchaseDate: string; party: string }
+    | null
+  >(null);
 
   const availableMonths = useMemo(
     () => getAvailableMonths(snapshot.sales, snapshot.purchases),
@@ -258,8 +265,21 @@ export function HistoryPage() {
                         </thead>
                         <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
                           {items.map((item) => (
-                            <tr key={item.id}>
-                              <td className="py-2 font-medium">{item.itemNome}</td>
+                            <tr
+                              key={item.id}
+                              onClick={() =>
+                                setDetailEntry({
+                                  kind: 'sale',
+                                  item,
+                                  saleDate: sale.data,
+                                  party: sale.clienteNome,
+                                })
+                              }
+                              className="cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/50"
+                            >
+                              <td className="py-2 font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400">
+                                {item.itemNome}
+                              </td>
                               <td className="py-2 tabular-nums">
                                 {formatNumber(item.quantidade)}
                               </td>
@@ -359,8 +379,21 @@ export function HistoryPage() {
                       </thead>
                       <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
                         {items.map((item) => (
-                          <tr key={item.id}>
-                            <td className="py-2 font-medium">{item.produtoNome}</td>
+                          <tr
+                            key={item.id}
+                            onClick={() =>
+                              setDetailEntry({
+                                kind: 'purchase',
+                                item,
+                                purchaseDate: purchase.data,
+                                party: purchase.fornecedor,
+                              })
+                            }
+                            className="cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/50"
+                          >
+                            <td className="py-2 font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-400">
+                              {item.produtoNome}
+                            </td>
                             <td className="py-2 tabular-nums">
                               {formatNumber(item.quantidade)}
                             </td>
@@ -393,6 +426,147 @@ export function HistoryPage() {
           })}
         </div>
       )}
+
+      <DetailModal
+        open={Boolean(detailEntry)}
+        onClose={() => setDetailEntry(null)}
+        title={
+          detailEntry?.kind === 'sale'
+            ? detailEntry.item.itemNome
+            : detailEntry?.kind === 'purchase'
+            ? detailEntry.item.produtoNome
+            : ''
+        }
+        subtitle={
+          detailEntry?.kind === 'sale'
+            ? `Venda para ${detailEntry.party} em ${formatDateBR(detailEntry.saleDate)}`
+            : detailEntry?.kind === 'purchase'
+            ? `Compra de ${detailEntry.party} em ${formatDateBR(detailEntry.purchaseDate)}`
+            : undefined
+        }
+        badge={
+          detailEntry?.kind === 'sale' ? (
+            <StatusBadge
+              label={detailEntry.item.tipo === 'cesta' ? 'Cesta' : 'Avulso'}
+              variant={detailEntry.item.tipo === 'cesta' ? 'blue' : 'slate'}
+            />
+          ) : detailEntry?.kind === 'purchase' ? (
+            <StatusBadge label="Entrada de Estoque" variant="emerald" />
+          ) : null
+        }
+      >
+        {detailEntry?.kind === 'sale' ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Quantidade</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatNumber(detailEntry.item.quantidade)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Preço Un. / Subtotal</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailEntry.item.precoUnitario)} /{' '}
+                  {formatCurrency(detailEntry.item.subtotal)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Custo Congelado na Venda</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailEntry.item.custoUnitarioSnapshot)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-emerald-50/70 p-3 dark:bg-emerald-950/40">
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                  Lucro do Item
+                </p>
+                <p className="mt-1 font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  {formatCurrency(detailEntry.item.lucroItem)}
+                </p>
+              </div>
+            </div>
+            {(() => {
+              if (detailEntry.item.tipo === 'produto') {
+                const prod = snapshot.products.find(
+                  (p) => p.id === detailEntry.item.itemId
+                );
+                return prod ? (
+                  <p className="text-xs text-slate-500">
+                    Estoque atual no catálogo:{' '}
+                    <strong>
+                      {prod.estoqueAtual} {prod.unidade}
+                    </strong>{' '}
+                    (Custo médio atual: {formatCurrency(prod.custoMedio)}).
+                  </p>
+                ) : null;
+              }
+              const comp = snapshot.basketItems.filter(
+                (bi) => bi.cestaId === detailEntry.item.itemId
+              );
+              return comp.length > 0 ? (
+                <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                  <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                    Composição da Cesta
+                  </p>
+                  <ul className="space-y-1">
+                    {comp.map((c) => {
+                      const prod = snapshot.products.find((p) => p.id === c.produtoId);
+                      return (
+                        <li key={c.produtoId} className="flex justify-between">
+                          <span>{prod?.nome ?? c.produtoId}</span>
+                          <span className="font-semibold tabular-nums">
+                            {c.quantidade} {prod?.unidade ?? 'un'}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null;
+            })()}
+          </div>
+        ) : null}
+
+        {detailEntry?.kind === 'purchase' ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Quantidade</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatNumber(detailEntry.item.quantidade)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Custo Unitário</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailEntry.item.custoUnitario)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Subtotal</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailEntry.item.subtotal)}
+                </p>
+              </div>
+            </div>
+            {(() => {
+              const prod = snapshot.products.find(
+                (p) => p.id === detailEntry.item.produtoId
+              );
+              return prod ? (
+                <p className="text-xs text-slate-500">
+                  Situação atual no estoque:{' '}
+                  <strong>
+                    {prod.estoqueAtual} {prod.unidade}
+                  </strong>{' '}
+                  · Custo médio atual: <strong>{formatCurrency(prod.custoMedio)}</strong>.
+                </p>
+              ) : null;
+            })()}
+          </div>
+        ) : null}
+      </DetailModal>
     </div>
   );
 }

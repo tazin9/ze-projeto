@@ -384,3 +384,114 @@ export function buildWhatsAppReminderUrl(
   }
   return `https://wa.me/?text=${encoded}`;
 }
+
+export interface PaymentBreakdownItem {
+  method: Sale['formaPagamento'];
+  label: string;
+  total: number;
+  count: number;
+  percent: number;
+}
+
+const PAYMENT_LABELS: Record<Sale['formaPagamento'], string> = {
+  pix: 'Pix',
+  dinheiro: 'Dinheiro',
+  cartao: 'Cartão',
+  fiado: 'Fiado',
+};
+
+export function computePaymentMethodBreakdown(sales: Sale[]): PaymentBreakdownItem[] {
+  const methods: Sale['formaPagamento'][] = ['pix', 'dinheiro', 'cartao', 'fiado'];
+  const totals = new Map<Sale['formaPagamento'], { total: number; count: number }>();
+  for (const m of methods) totals.set(m, { total: 0, count: 0 });
+
+  let grandTotal = 0;
+  for (const s of sales) {
+    const bucket = totals.get(s.formaPagamento) ?? { total: 0, count: 0 };
+    bucket.total = roundMoney(bucket.total + s.valorTotal);
+    bucket.count += 1;
+    totals.set(s.formaPagamento, bucket);
+    grandTotal = roundMoney(grandTotal + s.valorTotal);
+  }
+
+  return methods
+    .map((method) => {
+      const entry = totals.get(method)!;
+      return {
+        method,
+        label: PAYMENT_LABELS[method],
+        total: entry.total,
+        count: entry.count,
+        percent: grandTotal > 0 ? roundMoney((entry.total / grandTotal) * 100) : 0,
+      };
+    })
+    .filter((row) => row.count > 0 || row.total > 0);
+}
+
+export interface TypeSplitMetrics {
+  cestas: { receita: number; lucro: number; qtd: number };
+  produtos: { receita: number; lucro: number; qtd: number };
+}
+
+export function computeTypeSplit(saleItems: SaleItem[]): TypeSplitMetrics {
+  const res: TypeSplitMetrics = {
+    cestas: { receita: 0, lucro: 0, qtd: 0 },
+    produtos: { receita: 0, lucro: 0, qtd: 0 },
+  };
+
+  for (const item of saleItems) {
+    const target = item.tipo === 'cesta' ? res.cestas : res.produtos;
+    target.receita = roundMoney(target.receita + item.subtotal);
+    target.lucro = roundMoney(target.lucro + item.lucroItem);
+    target.qtd = roundMoney(target.qtd + item.quantidade);
+  }
+
+  return res;
+}
+
+export interface MonthMetricsSummary {
+  yearMonth: string;
+  faturamento: number;
+  lucro: number;
+  vendas: number;
+  margem: number;
+  ticketMedio: number;
+}
+
+export interface MonthComparisonResult {
+  monthA: MonthMetricsSummary;
+  monthB: MonthMetricsSummary;
+  revenueDeltaPct: number | null;
+  profitDeltaPct: number | null;
+}
+
+function summarizeMonth(sales: Sale[], yearMonth: string): MonthMetricsSummary {
+  const list = sales.filter((s) => s.data.startsWith(yearMonth));
+  const faturamento = roundMoney(list.reduce((s, x) => s + x.valorTotal, 0));
+  const lucro = roundMoney(list.reduce((s, x) => s + x.lucroTotal, 0));
+  const vendas = list.length;
+  const margem = faturamento > 0 ? roundMoney((lucro / faturamento) * 100) : 0;
+  const ticketMedio = vendas > 0 ? roundMoney(faturamento / vendas) : 0;
+  return { yearMonth, faturamento, lucro, vendas, margem, ticketMedio };
+}
+
+export function compareMonths(
+  sales: Sale[],
+  monthAKey: string,
+  monthBKey: string
+): MonthComparisonResult {
+  const monthA = summarizeMonth(sales, monthAKey);
+  const monthB = summarizeMonth(sales, monthBKey);
+
+  const revenueDeltaPct =
+    monthB.faturamento > 0
+      ? roundMoney(((monthA.faturamento - monthB.faturamento) / monthB.faturamento) * 100)
+      : null;
+  const profitDeltaPct =
+    monthB.lucro > 0
+      ? roundMoney(((monthA.lucro - monthB.lucro) / monthB.lucro) * 100)
+      : null;
+
+  return { monthA, monthB, revenueDeltaPct, profitDeltaPct };
+}
+

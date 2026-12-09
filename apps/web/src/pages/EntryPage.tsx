@@ -557,7 +557,7 @@ export function EntryPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-40 lg:pb-24">
       {/* Header & Mode Switch */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
@@ -673,7 +673,7 @@ export function EntryPage() {
       </section>
 
       {/* Review & Save Form */}
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form id="entry-main-form" onSubmit={handleSubmit} className="space-y-5">
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <h2 className="mb-4 text-sm font-bold text-slate-900 dark:text-slate-50">
             {mode === 'venda' ? '1. Dados da Venda' : '1. Dados da Compra'}
@@ -1027,41 +1027,44 @@ export function EntryPage() {
           </section>
         ) : null}
 
-        {/* Summary & Submit Bar */}
-        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-6">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Total Final</p>
-              <p className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-slate-50">
-                {formatCurrency(totalAmount)}
-              </p>
-            </div>
-            {mode === 'venda' ? (
+        {/* Summary & Submit Bar (Fixo na parte inferior) */}
+        <div className="fixed inset-x-0 bottom-[58px] z-20 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-6px_20px_rgba(15,23,42,0.08)] backdrop-blur-md lg:bottom-0 lg:left-64 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-5">
               <div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Lucro Estimado
-                </p>
-                <p
-                  className={`text-lg font-bold tabular-nums ${
-                    estimatedProfit >= 0
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                >
-                  {formatCurrency(estimatedProfit)}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Total Final</p>
+                <p className="text-lg font-extrabold tabular-nums text-slate-900 sm:text-2xl dark:text-slate-50">
+                  {formatCurrency(totalAmount)}
                 </p>
               </div>
-            ) : null}
-          </div>
+              {mode === 'venda' ? (
+                <div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Lucro Estimado
+                  </p>
+                  <p
+                    className={`text-sm font-bold tabular-nums sm:text-lg ${
+                      estimatedProfit >= 0
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {formatCurrency(estimatedProfit)}
+                  </p>
+                </div>
+              ) : null}
+            </div>
 
-          <button
-            type="submit"
-            disabled={isSaving || lines.length === 0}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
-          >
-            {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {mode === 'venda' ? 'Confirmar e Salvar Venda' : 'Confirmar e Atualizar Estoque'}
-          </button>
+            <button
+              type="submit"
+              form="entry-main-form"
+              disabled={isSaving || lines.length === 0}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50 sm:px-6 sm:py-3 sm:text-sm"
+            >
+              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {mode === 'venda' ? 'Salvar Venda' : 'Salvar Compra'}
+            </button>
+          </div>
         </div>
       </form>
 

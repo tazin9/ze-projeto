@@ -1,15 +1,18 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
+  BarChart3,
   BookOpenCheck,
   Camera,
   History,
   LayoutDashboard,
+  Menu,
   Moon,
   Package,
   RefreshCw,
   Settings,
   ShoppingBasket,
   Sun,
+  X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { NavTab } from '../../types';
@@ -22,13 +25,24 @@ interface NavItem {
   icon: typeof LayoutDashboard;
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Visão Geral', mobileLabel: 'Início', icon: LayoutDashboard },
-  { id: 'entry', label: 'Novo Lançamento', mobileLabel: 'Lançar', icon: Camera },
+const ALL_MENU_ITEMS: NavItem[] = [
+  { id: 'dashboard', label: 'Início', mobileLabel: 'Início', icon: LayoutDashboard },
+  { id: 'entry', label: 'Lançar Nota / Venda', mobileLabel: 'Lançar', icon: Camera },
   { id: 'inventory', label: 'Estoque & Cestas', mobileLabel: 'Estoque', icon: Package },
   { id: 'credit', label: 'Fiado', mobileLabel: 'Fiado', icon: BookOpenCheck },
   { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
+  { id: 'summaries', label: 'Resumos & Comparações', mobileLabel: 'Resumos', icon: BarChart3 },
   { id: 'settings', label: 'Configurações', mobileLabel: 'Config', icon: Settings },
+];
+
+// Ordem explícita solicitada para a barra inferior: inicio, estoque, lancar, fiado, resumos, historico
+const MOBILE_BOTTOM_ITEMS: NavItem[] = [
+  { id: 'dashboard', label: 'Início', mobileLabel: 'Início', icon: LayoutDashboard },
+  { id: 'inventory', label: 'Estoque & Cestas', mobileLabel: 'Estoque', icon: Package },
+  { id: 'entry', label: 'Lançar', mobileLabel: 'Lançar', icon: Camera },
+  { id: 'credit', label: 'Fiado', mobileLabel: 'Fiado', icon: BookOpenCheck },
+  { id: 'summaries', label: 'Resumos', mobileLabel: 'Resumos', icon: BarChart3 },
+  { id: 'history', label: 'Histórico', mobileLabel: 'Histórico', icon: History },
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -43,6 +57,22 @@ export function AppShell({ children }: { children: ReactNode }) {
     clearError,
     toastMessage,
   } = useApp();
+
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setIsDrawerOpen(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDrawerOpen]);
+
+  function navigateTo(tab: NavTab) {
+    setActiveTab(tab);
+    setIsDrawerOpen(false);
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -65,7 +95,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="px-4 pt-4">
           <button
             type="button"
-            onClick={() => setActiveTab('entry')}
+            onClick={() => navigateTo('entry')}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-emerald-700"
           >
             <Camera className="h-4 w-4" />
@@ -73,15 +103,15 @@ export function AppShell({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        <nav aria-label="Menu principal" className="mt-4 flex-1 space-y-1 px-3">
-          {NAV_ITEMS.map((item) => {
+        <nav aria-label="Menu principal" className="mt-4 flex-1 space-y-1 overflow-y-auto px-3">
+          {ALL_MENU_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateTo(item.id)}
                 className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
                   active
                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
@@ -120,9 +150,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
+      {/* Mobile Top Header with Hidden Menu Trigger */}
       <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/90">
         <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsDrawerOpen(true)}
+            aria-label="Abrir menu completo"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
             <ShoppingBasket className="h-4 w-4" />
           </div>
@@ -156,6 +194,77 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
+      {/* Hidden Slide-out Drawer Menu (All Functions) */}
+      {isDrawerOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex bg-slate-950/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu completo do aplicativo"
+          onClick={() => setIsDrawerOpen(false)}
+        >
+          <div
+            className="flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                  <ShoppingBasket className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                    {settings.companyName || 'CestaGestão'}
+                  </p>
+                  <p className="text-[11px] text-slate-500">Menu Completo</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDrawerOpen(false)}
+                aria-label="Fechar menu"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <nav aria-label="Todas as funções" className="flex-1 space-y-1 overflow-y-auto p-3">
+              {ALL_MENU_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                      active
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="border-t border-slate-100 p-4 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => void updateSettings({ darkMode: !settings.darkMode })}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {settings.darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                {settings.darkMode ? 'Mudar para Tema Claro' : 'Mudar para Tema Escuro'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* Main Content */}
       <main className="pb-24 lg:pb-10 lg:pl-64">
         <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:py-7">
@@ -166,7 +275,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
               <button
                 type="button"
-                onClick={() => setActiveTab('settings')}
+                onClick={() => navigateTo('settings')}
                 className="font-semibold underline underline-offset-2 hover:text-amber-700 dark:hover:text-amber-100"
               >
                 Conectar Google Sheets
@@ -194,22 +303,25 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (Ordem: inicio, estoque, lancar, fiado, resumos, historico) */}
       <nav
         aria-label="Navegação mobile"
         className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-6 border-t border-slate-200 bg-white/95 px-1 py-1.5 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
       >
-        {NAV_ITEMS.map((item) => {
+        {MOBILE_BOTTOM_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
+          const isEntry = item.id === 'entry';
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => navigateTo(item.id)}
               className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
                 active
                   ? 'text-emerald-600 dark:text-emerald-400'
+                  : isEntry
+                  ? 'text-emerald-700/80 dark:text-emerald-400/80'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >

@@ -7,10 +7,13 @@ import {
   calculateBasketCost,
   calculateBuildableBaskets,
   calculateWeightedAverageCost,
+  compareMonths,
   computeDashboardMetrics,
   computeInstallmentStatus,
+  computePaymentMethodBreakdown,
   computeProductProfitRanking,
   computeSeasonalitySeries,
+  computeTypeSplit,
 } from './calculations';
 import type { BasketItem, CreditInstallment, Product, Sale, SaleItem } from '../types';
 
@@ -256,5 +259,22 @@ describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
     expect(metrics.lucroLiquido).toBe(150);
     expect(metrics.margemMedia).toBe(30);
     expect(metrics.estoqueBaixoCount).toBe(1); // Óleo 3 <= 5
+  });
+
+  it('agrupa formas de pagamento, split cestas vs avulsos e comparação entre meses', () => {
+    const breakdown = computePaymentMethodBreakdown(sales);
+    expect(breakdown).toHaveLength(2);
+    expect(breakdown.find((b) => b.method === 'pix')?.percent).toBe(40);
+    expect(breakdown.find((b) => b.method === 'fiado')?.percent).toBe(60);
+
+    const split = computeTypeSplit(saleItems);
+    expect(split.cestas).toEqual({ receita: 300, lucro: 90, qtd: 3 });
+    expect(split.produtos).toEqual({ receita: 200, lucro: 60, qtd: 5 });
+
+    const cmp = compareMonths(sales, '2026-09', '2026-08');
+    expect(cmp.monthA.faturamento).toBe(300);
+    expect(cmp.monthB.faturamento).toBe(200);
+    expect(cmp.revenueDeltaPct).toBe(50);
+    expect(cmp.profitDeltaPct).toBe(50);
   });
 });

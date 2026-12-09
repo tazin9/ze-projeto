@@ -6,6 +6,7 @@ export type NavTab =
   | 'inventory'
   | 'credit'
   | 'history'
+  | 'summaries'
   | 'settings';
 
 export type EntryOrigin = 'manual' | 'foto';

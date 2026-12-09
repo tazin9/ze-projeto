@@ -6,9 +6,10 @@ import {
   calculateBuildableBaskets,
   roundMoney,
 } from '../lib/calculations';
-import { createId, formatCurrency, formatPercent, getTodayISO } from '../lib/formatters';
+import { createId, formatCurrency, formatDateBR, formatNumber, formatPercent, getTodayISO } from '../lib/formatters';
 import type { Basket, BasketItem, Product } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { DetailModal } from '../components/ui/DetailModal';
 
 export function InventoryPage() {
   const { snapshot, saveProduct, saveBasket, isSaving } = useApp();
@@ -24,6 +25,10 @@ export function InventoryPage() {
   const [editingBasket, setEditingBasket] = useState<Basket | null>(null);
   const [editingBasketLines, setEditingBasketLines] = useState<BasketItem[]>([]);
   const [isBasketModalOpen, setIsBasketModalOpen] = useState(false);
+
+  // Detail modal state
+  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [detailBasket, setDetailBasket] = useState<Basket | null>(null);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -205,7 +210,11 @@ export function InventoryPage() {
                     p.precoVenda > 0 ? (unitProfit / p.precoVenda) * 100 : 0;
                   const low = p.estoqueAtual <= p.estoqueMinimo;
                   return (
-                    <tr key={p.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40">
+                    <tr
+                      key={p.id}
+                      onClick={() => setDetailProduct(p)}
+                      className="cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/40"
+                    >
                       <td className="px-4 py-3">
                         <p className="font-semibold text-slate-900 dark:text-slate-100">
                           {p.nome}
@@ -241,7 +250,10 @@ export function InventoryPage() {
                       <td className="px-4 py-3 text-right">
                         <button
                           type="button"
-                          onClick={() => openEditProductModal(p)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditProductModal(p);
+                          }}
                           aria-label={`Editar ${p.nome}`}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                         >
@@ -279,7 +291,8 @@ export function InventoryPage() {
             return (
               <div
                 key={basket.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+                onClick={() => setDetailBasket(basket)}
+                className="flex cursor-pointer flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-emerald-300 dark:border-slate-800 dark:bg-slate-900"
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
@@ -342,7 +355,10 @@ export function InventoryPage() {
 
                 <button
                   type="button"
-                  onClick={() => openEditBasketModal(basket)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditBasketModal(basket);
+                  }}
                   className="mt-5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
@@ -656,6 +672,225 @@ export function InventoryPage() {
           </form>
         </div>
       ) : null}
+
+      {/* Detail Modal do Produto */}
+      <DetailModal
+        open={Boolean(detailProduct)}
+        onClose={() => setDetailProduct(null)}
+        title={detailProduct?.nome ?? ''}
+        subtitle={
+          detailProduct
+            ? `${detailProduct.categoria} · Atualizado em ${formatDateBR(
+                detailProduct.atualizadoEm
+              )}`
+            : undefined
+        }
+        badge={
+          detailProduct ? (
+            <StatusBadge
+              label={`${detailProduct.estoqueAtual} ${detailProduct.unidade}`}
+              variant={
+                detailProduct.estoqueAtual === 0
+                  ? 'rose'
+                  : detailProduct.estoqueAtual <= detailProduct.estoqueMinimo
+                  ? 'amber'
+                  : 'emerald'
+              }
+            />
+          ) : null
+        }
+        footer={
+          detailProduct ? (
+            <button
+              type="button"
+              onClick={() => {
+                const target = detailProduct;
+                setDetailProduct(null);
+                openEditProductModal(target);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              Editar Produto
+            </button>
+          ) : null
+        }
+      >
+        {detailProduct ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Estoque Atual / Mínimo</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatNumber(detailProduct.estoqueAtual)} /{' '}
+                  {formatNumber(detailProduct.estoqueMinimo)} {detailProduct.unidade}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Capital em Estoque</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(
+                    roundMoney(detailProduct.estoqueAtual * detailProduct.custoMedio)
+                  )}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Custo Médio / Último</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailProduct.custoMedio)} /{' '}
+                  {formatCurrency(detailProduct.ultimoCusto)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-emerald-50/70 p-3 dark:bg-emerald-950/40">
+                <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                  Venda / Lucro Un.
+                </p>
+                <p className="mt-1 font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  {formatCurrency(detailProduct.precoVenda)} (
+                  {formatCurrency(
+                    roundMoney(detailProduct.precoVenda - detailProduct.custoMedio)
+                  )}
+                  )
+                </p>
+              </div>
+            </div>
+
+            {(() => {
+              const relatedBaskets = snapshot.basketItems
+                .filter((bi) => bi.produtoId === detailProduct.id)
+                .map((bi) => {
+                  const b = snapshot.baskets.find((x) => x.id === bi.cestaId);
+                  return b ? { nome: b.nome, qtd: bi.quantidade } : null;
+                })
+                .filter((x): x is { nome: string; qtd: number } => Boolean(x));
+
+              return relatedBaskets.length > 0 ? (
+                <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                  <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                    Presente nas Cestas Básicas
+                  </p>
+                  <ul className="space-y-1">
+                    {relatedBaskets.map((rb) => (
+                      <li key={rb.nome} className="flex justify-between">
+                        <span>{rb.nome}</span>
+                        <span className="font-semibold tabular-nums">
+                          {rb.qtd} {detailProduct.unidade} por cesta
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null;
+            })()}
+          </div>
+        ) : null}
+      </DetailModal>
+
+      {/* Detail Modal da Cesta */}
+      <DetailModal
+        open={Boolean(detailBasket)}
+        onClose={() => setDetailBasket(null)}
+        title={detailBasket?.nome ?? ''}
+        subtitle={detailBasket?.descricao || 'Kit de Cesta Básica'}
+        badge={
+          detailBasket ? (
+            <StatusBadge
+              label={`Monta ${calculateBuildableBaskets(
+                detailBasket.id,
+                snapshot.basketItems,
+                snapshot.products
+              )}`}
+              variant="emerald"
+            />
+          ) : null
+        }
+        footer={
+          detailBasket ? (
+            <button
+              type="button"
+              onClick={() => {
+                const target = detailBasket;
+                setDetailBasket(null);
+                openEditBasketModal(target);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              Editar Cesta
+            </button>
+          ) : null
+        }
+      >
+        {detailBasket
+          ? (() => {
+              const cost = calculateBasketCost(
+                detailBasket.id,
+                snapshot.basketItems,
+                snapshot.products
+              );
+              const profit = roundMoney(detailBasket.precoVenda - cost);
+              const margin =
+                detailBasket.precoVenda > 0
+                  ? (profit / detailBasket.precoVenda) * 100
+                  : 0;
+              const comp = snapshot.basketItems.filter(
+                (bi) => bi.cestaId === detailBasket.id
+              );
+
+              return (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                      <p className="text-[11px] text-slate-500">Custo Real</p>
+                      <p className="mt-1 font-bold tabular-nums">
+                        {formatCurrency(cost)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                      <p className="text-[11px] text-slate-500">Preço Venda</p>
+                      <p className="mt-1 font-bold tabular-nums">
+                        {formatCurrency(detailBasket.precoVenda)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-emerald-50/70 p-3 dark:bg-emerald-950/40">
+                      <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                        Lucro ({formatPercent(margin)})
+                      </p>
+                      <p className="mt-1 font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                        {formatCurrency(profit)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+                    <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                      Ingredientes & Disponibilidade no Estoque
+                    </p>
+                    <ul className="space-y-1.5">
+                      {comp.map((c) => {
+                        const prod = snapshot.products.find(
+                          (p) => p.id === c.produtoId
+                        );
+                        const possible =
+                          prod && c.quantidade > 0
+                            ? Math.floor(prod.estoqueAtual / c.quantidade)
+                            : 0;
+                        return (
+                          <li key={c.produtoId} className="flex justify-between gap-2">
+                            <span className="truncate">{prod?.nome ?? c.produtoId}</span>
+                            <span className="shrink-0 tabular-nums text-slate-500">
+                              {c.quantidade} {prod?.unidade ?? 'un'} (dá p/ {possible})
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                </div>
+              );
+            })()
+          : null}
+      </DetailModal>
     </div>
   );
 }

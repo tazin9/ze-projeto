@@ -6,11 +6,12 @@ import {
   computeInstallmentStatus,
   roundMoney,
 } from '../lib/calculations';
-import { formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
+import { formatCurrency, formatDateBR, formatNumber, getTodayISO } from '../lib/formatters';
 import type { CreditInstallment } from '../types';
 import { KpiCard } from '../components/ui/KpiCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { EmptyState } from '../components/ui/EmptyState';
+import { DetailModal } from '../components/ui/DetailModal';
 
 type StatusFilter = 'open' | 'Atrasado' | 'Pago' | 'all';
 
@@ -21,6 +22,9 @@ export function CreditPage() {
   const [payingTarget, setPayingTarget] = useState<CreditInstallment | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payDate, setPayDate] = useState<string>(() => getTodayISO());
+  const [detailInst, setDetailInst] = useState<
+    (CreditInstallment & { computedStatus: string; remaining: number }) | null
+  >(null);
 
   const todayISO = getTodayISO();
 
@@ -180,7 +184,8 @@ export function CreditPage() {
             return (
               <div
                 key={inst.id}
-                className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900"
+                onClick={() => setDetailInst(inst)}
+                className="flex cursor-pointer flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-emerald-300 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900"
               >
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -215,6 +220,7 @@ export function CreditPage() {
                         href={whatsappUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
@@ -222,7 +228,10 @@ export function CreditPage() {
                       </a>
                       <button
                         type="button"
-                        onClick={() => openPayModal(inst)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openPayModal(inst);
+                        }}
                         className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-700"
                       >
                         Registrar Pagamento
@@ -311,6 +320,118 @@ export function CreditPage() {
           </form>
         </div>
       ) : null}
+
+      <DetailModal
+        open={Boolean(detailInst)}
+        onClose={() => setDetailInst(null)}
+        title={detailInst?.clienteNome ?? ''}
+        subtitle={
+          detailInst
+            ? `Parcela ${detailInst.numeroParcela} · Vencimento ${formatDateBR(
+                detailInst.dataPrevista
+              )}`
+            : undefined
+        }
+        badge={
+          detailInst ? (
+            <StatusBadge
+              label={detailInst.computedStatus}
+              variant={
+                detailInst.computedStatus === 'Pago'
+                  ? 'emerald'
+                  : detailInst.computedStatus === 'Atrasado'
+                  ? 'rose'
+                  : detailInst.computedStatus === 'Parcial'
+                  ? 'amber'
+                  : 'slate'
+              }
+            />
+          ) : null
+        }
+        footer={
+          detailInst && detailInst.computedStatus !== 'Pago' ? (
+            <>
+              <a
+                href={buildWhatsAppReminderUrl(
+                  detailInst.clienteTelefone,
+                  detailInst.clienteNome,
+                  detailInst.remaining,
+                  detailInst.dataPrevista,
+                  settings.companyName
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Lembrar no WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = detailInst;
+                  setDetailInst(null);
+                  openPayModal(target);
+                }}
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+              >
+                Registrar Pagamento
+              </button>
+            </>
+          ) : null
+        }
+      >
+        {detailInst ? (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Previsto</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailInst.valorPrevisto)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
+                <p className="text-[11px] text-slate-500">Pago</p>
+                <p className="mt-1 font-bold tabular-nums">
+                  {formatCurrency(detailInst.valorPago)}
+                </p>
+              </div>
+              <div className="rounded-xl bg-amber-50/80 p-3 dark:bg-amber-950/40">
+                <p className="text-[11px] text-amber-800 dark:text-amber-300">Restante</p>
+                <p className="mt-1 font-bold tabular-nums text-amber-800 dark:text-amber-300">
+                  {formatCurrency(detailInst.remaining)}
+                </p>
+              </div>
+            </div>
+
+            {detailInst.clienteTelefone ? (
+              <p className="text-xs text-slate-500">
+                Telefone / WhatsApp: <strong>{detailInst.clienteTelefone}</strong>
+              </p>
+            ) : null}
+
+            <div className="rounded-xl border border-slate-100 p-3 dark:border-slate-800">
+              <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                Itens da Venda Vinculada
+              </p>
+              <ul className="space-y-1">
+                {snapshot.saleItems
+                  .filter((si) => si.vendaId === detailInst.vendaId)
+                  .map((si) => (
+                    <li key={si.id} className="flex justify-between">
+                      <span>
+                        {formatNumber(si.quantidade)}x {si.itemNome}
+                      </span>
+                      <span className="font-semibold tabular-nums">
+                        {formatCurrency(si.subtotal)}
+                      </span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          </div>
+        ) : null}
+      </DetailModal>
     </div>
   );
 }
