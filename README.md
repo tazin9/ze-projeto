@@ -6,6 +6,7 @@ Sistema minimalista e offline-friendly para gestão de **cestas básicas e produ
 
 ## Links do Projeto
 
+- **App Publicado (GitHub Pages):** https://tazin9.github.io/ze-projeto/
 - **Repositório GitHub:** https://github.com/tazin9/ze-projeto
 - **Planilha Google Sheets (Banco de Dados):** [Abrir Planilha (`1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk`)](https://docs.google.com/spreadsheets/d/1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk/edit)
 - **Pasta Google Drive (Planilha e Comprovantes):** [Abrir Pasta (`18vMv-weiRubQw0N-ro48eVa5k_jtE8gt`)](https://drive.google.com/drive/folders/18vMv-weiRubQw0N-ro48eVa5k_jtE8gt)
