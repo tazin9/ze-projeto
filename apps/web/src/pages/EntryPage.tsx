@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from '
 import {
   Camera,
   CheckCircle2,
+  ChevronDown,
   FileText,
   Loader2,
   PackagePlus,
@@ -96,6 +97,17 @@ export function EntryPage() {
     estoqueMinimo: number;
   } | null>(null);
   const [isCreatingProduct, setIsCreatingProduct] = useState(false);
+
+  const [openSections, setOpenSections] = useState({
+    photo: false,
+    details: true,
+    schedule: true,
+    items: true,
+  });
+
+  function toggleSection(key: keyof typeof openSections) {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
 
   const activeProducts = useMemo(
     () => snapshot.products.filter((p) => p.ativo),
@@ -612,91 +624,131 @@ export function EntryPage() {
         </div>
       </div>
 
-      {/* Photo Upload / AI Extraction Card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+      {/* Photo Upload / AI Extraction Card (Sanfona) */}
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <button
+          type="button"
+          aria-expanded={openSections.photo || isExtracting || ocrDone}
+          onClick={() => toggleSection('photo')}
+          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
               <Sparkles className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                Leitura Inteligente por Foto (IA)
-              </h2>
+            <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+              Leitura por Foto (IA)
+            </span>
+            {photo ? (
+              <StatusBadge label="Foto anexada" variant="emerald" />
+            ) : (
+              <StatusBadge label="Opcional" variant="slate" />
+            )}
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+              openSections.photo || isExtracting || ocrDone ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.photo || isExtracting || ocrDone ? (
+          <div className="border-t border-slate-100 p-5 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {settings.mode === 'demo'
                   ? 'No Modo Demo você pode enviar uma foto ou simular a extração automática.'
                   : 'A foto é lida pelo Gemini e arquivada na pasta Comprovantes do Drive.'}
               </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700">
+                  <Camera className="h-4 w-4" />
+                  <span>{photo ? 'Trocar Foto' : 'Tirar / Enviar Foto'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleFileChange}
+                    className="sr-only"
+                  />
+                </label>
+
+                {settings.mode === 'demo' ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleDemoSimulateOcr()}
+                    disabled={isExtracting}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Simular Foto Demo
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700">
-              <Camera className="h-4 w-4" />
-              <span>{photo ? 'Trocar Foto' : 'Tirar / Enviar Foto'}</span>
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
-            </label>
-
-            {settings.mode === 'demo' ? (
-              <button
-                type="button"
-                onClick={() => void handleDemoSimulateOcr()}
-                disabled={isExtracting}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <FileText className="h-3.5 w-3.5" />
-                Simular Foto Demo
-              </button>
+            {isExtracting ? (
+              <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Lendo itens, preços e datas na anotação...
+              </div>
             ) : null}
-          </div>
-        </div>
 
-        {isExtracting ? (
-          <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Lendo itens, preços e datas na anotação...
-          </div>
-        ) : null}
+            {ocrError ? (
+              <div className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-200">
+                {ocrError}
+              </div>
+            ) : null}
 
-        {ocrError ? (
-          <div className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-200">
-            {ocrError}
-          </div>
-        ) : null}
+            {ocrDone ? (
+              <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                Dados extraídos abaixo! Revise os itens, quantidades e valores antes de confirmar.
+              </div>
+            ) : null}
 
-        {ocrDone ? (
-          <div className="mt-4 flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            Dados extraídos abaixo! Revise os itens, quantidades e valores antes de confirmar.
-          </div>
-        ) : null}
-
-        {photo ? (
-          <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
-            <img
-              src={photo.dataUrl}
-              alt="Pré-visualização da anotação"
-              className="max-h-64 w-full object-contain"
-            />
+            {photo ? (
+              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
+                <img
+                  src={photo.dataUrl}
+                  alt="Pré-visualização da anotação"
+                  className="max-h-64 w-full object-contain"
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
       </section>
 
       {/* Review & Save Form */}
-      <form id="entry-main-form" onSubmit={handleSubmit} className="space-y-5">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="mb-4 text-sm font-bold text-slate-900 dark:text-slate-50">
-            {mode === 'venda' ? '1. Dados da Venda' : '1. Dados da Compra'}
-          </h2>
+      <form id="entry-main-form" onSubmit={handleSubmit} className="space-y-4">
+        {/* 1. Dados da Venda / Compra (Sanfona) */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            aria-expanded={openSections.details}
+            onClick={() => toggleSection('details')}
+            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                {mode === 'venda' ? '1. Dados da Venda' : '1. Dados da Compra'}
+              </span>
+              {mode === 'venda' ? (
+                <StatusBadge label={paymentMethod.toUpperCase()} variant={paymentMethod === 'fiado' ? 'amber' : 'slate'} />
+              ) : null}
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                openSections.details ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {openSections.details ? (
+            <div className="border-t border-slate-100 p-5 dark:border-slate-800">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label htmlFor="entry-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Data
@@ -822,43 +874,241 @@ export function EntryPage() {
                 />
               </div>
             )}
-          </div>
+              </div>
+            </div>
+          ) : null}
         </section>
 
-        {/* Itemized List */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                2. Itemização ({lines.length})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {mode === 'venda'
-                  ? 'Ao salvar, o estoque dos avulsos e dos ingredientes das cestas será baixado automaticamente.'
-                  : 'Ao salvar, o estoque aumenta e o custo médio ponderado é recalculado.'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => openQuickProductModal()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <PackagePlus className="h-3.5 w-3.5" />
-                Novo Produto
-              </button>
-              <button
-                type="button"
-                onClick={addLine}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Adicionar Item
-              </button>
-            </div>
-          </div>
+        {/* Datas de Pagamento (logo abaixo de Dados da Venda, em Sanfona) */}
+        {mode === 'venda' &&
+        (paymentMethod === 'fiado' || installmentCount > 1 || firstDueDays > 0) ? (
+          <section className="overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/50 shadow-xs dark:border-amber-900/50 dark:bg-amber-950/20">
+            <button
+              type="button"
+              aria-expanded={openSections.schedule}
+              onClick={() => toggleSection('schedule')}
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-amber-100/40 dark:hover:bg-amber-950/40"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                  Datas de Pagamento
+                </span>
+                <StatusBadge label={`${installments.length}x`} variant="amber" />
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                  openSections.schedule ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
 
-          <div className="space-y-3">
+            {openSections.schedule ? (
+              <div className="border-t border-amber-200/60 p-5 dark:border-amber-900/40">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Prazos gerados automaticamente (ex.: 30, 60, 90 dias). Ajuste qualquer parcela se precisar.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => applySchedulePreset(2, firstDueDays || 30)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      2x (30/60d)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applySchedulePreset(3, firstDueDays || 30)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      3x (30/60/90d)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addInstallmentRow}
+                      className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white dark:bg-emerald-600"
+                    >
+                      + Parcela
+                    </button>
+                  </div>
+                </div>
+
+                {paymentMethod === 'fiado' ? (
+                  <div className="mb-4 max-w-xs">
+                    <label htmlFor="entry-initial-paid" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Entrada paga na hora (R$)
+                    </label>
+                    <input
+                      id="entry-initial-paid"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={initialPaid}
+                      onChange={(e) => setInitialPaid(Number(e.target.value))}
+                      className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                ) : null}
+
+                <div className="space-y-2.5">
+                  {installments.map((inst, idx) => (
+                    <div
+                      key={inst.key}
+                      className="flex flex-wrap items-center gap-2.5 rounded-xl border border-amber-200/70 bg-white/80 p-2.5 dark:border-amber-900/40 dark:bg-slate-900/70"
+                    >
+                      <span className="w-20 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Parcela {idx + 1}
+                      </span>
+
+                      <select
+                        aria-label={`Prazo da parcela ${idx + 1}`}
+                        value={String(inst.presetDays)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setHasCustomInstallments(true);
+                          if (raw === 'custom') {
+                            setInstallments((prev) =>
+                              prev.map((row) =>
+                                row.key === inst.key ? { ...row, presetDays: 'custom' } : row
+                              )
+                            );
+                            return;
+                          }
+                          const days = Number(raw);
+                          const nextDate = addDaysToISO(date, days);
+                          setInstallments((prev) =>
+                            prev.map((row) =>
+                              row.key === inst.key
+                                ? { ...row, presetDays: days, dataPrevista: nextDate }
+                                : row
+                            )
+                          );
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
+                      >
+                        {PRESET_DAY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        <option value="custom">Outra data...</option>
+                      </select>
+
+                      {inst.presetDays === 'custom' ? (
+                        <input
+                          type="date"
+                          value={inst.dataPrevista}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setHasCustomInstallments(true);
+                            setInstallments((prev) =>
+                              prev.map((row) =>
+                                row.key === inst.key ? { ...row, dataPrevista: val } : row
+                              )
+                            );
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        />
+                      ) : (
+                        <span className="text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                          ({formatDateBR(inst.dataPrevista)})
+                        </span>
+                      )}
+
+                      <div className="ml-auto flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          aria-label={`Valor da parcela ${idx + 1}`}
+                          value={inst.valorPrevisto}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setHasCustomInstallments(true);
+                            setInstallments((prev) =>
+                              prev.map((row) =>
+                                row.key === inst.key ? { ...row, valorPrevisto: val } : row
+                              )
+                            );
+                          }}
+                          className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums dark:border-slate-700 dark:bg-slate-950"
+                        />
+                        {installments.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHasCustomInstallments(true);
+                              setInstallments((prev) =>
+                                prev.filter((row) => row.key !== inst.key)
+                              );
+                            }}
+                            className="text-xs text-rose-600 hover:underline"
+                          >
+                            Remover
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
+        {/* 2. Itemização (Sanfona) */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            aria-expanded={openSections.items}
+            onClick={() => toggleSection('items')}
+            className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="truncate text-sm font-bold text-slate-900 dark:text-slate-50">
+                2. Itemização
+              </span>
+              <StatusBadge
+                label={`${lines.length} ${lines.length === 1 ? 'item' : 'itens'}`}
+                variant={lines.length > 0 ? 'emerald' : 'slate'}
+              />
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                openSections.items ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {openSections.items ? (
+            <div className="border-t border-slate-100 p-5 dark:border-slate-800">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {mode === 'venda'
+                    ? 'Ao salvar, o estoque dos avulsos e dos ingredientes das cestas será baixado automaticamente.'
+                    : 'Ao salvar, o estoque aumenta e o custo médio ponderado é recalculado.'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openQuickProductModal()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <PackagePlus className="h-3.5 w-3.5" />
+                    Novo Produto
+                  </button>
+                  <button
+                    type="button"
+                    onClick={addLine}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Adicionar Item
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
             {lines.length === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-center dark:border-slate-700 dark:bg-slate-950/40">
                 <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -1003,167 +1253,10 @@ export function EntryPage() {
                 </div>
               </div>
             ))}
-          </div>
+              </div>
+            </div>
+          ) : null}
         </section>
-
-        {/* Datas de Pagamento / Fiado */}
-        {mode === 'venda' &&
-        (paymentMethod === 'fiado' || installmentCount > 1 || firstDueDays > 0) ? (
-          <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-xs dark:border-amber-900/50 dark:bg-amber-950/20">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                  3. Datas de Pagamento ({installments.length}x)
-                </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Prazos gerados automaticamente (ex.: 30, 60, 90 dias). Ajuste qualquer parcela se precisar.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => applySchedulePreset(2, firstDueDays || 30)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
-                >
-                  2x (30/60d)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applySchedulePreset(3, firstDueDays || 30)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium dark:border-slate-700 dark:bg-slate-900"
-                >
-                  3x (30/60/90d)
-                </button>
-                <button
-                  type="button"
-                  onClick={addInstallmentRow}
-                  className="rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white dark:bg-emerald-600"
-                >
-                  + Parcela
-                </button>
-              </div>
-            </div>
-
-            {paymentMethod === 'fiado' ? (
-              <div className="mb-4 max-w-xs">
-                <label htmlFor="entry-initial-paid" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Entrada paga na hora (R$)
-                </label>
-                <input
-                  id="entry-initial-paid"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={initialPaid}
-                  onChange={(e) => setInitialPaid(Number(e.target.value))}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums dark:border-slate-700 dark:bg-slate-900"
-                />
-              </div>
-            ) : null}
-
-            <div className="space-y-2.5">
-              {installments.map((inst, idx) => (
-                <div
-                  key={inst.key}
-                  className="flex flex-wrap items-center gap-2.5 rounded-xl border border-amber-200/70 bg-white/80 p-2.5 dark:border-amber-900/40 dark:bg-slate-900/70"
-                >
-                  <span className="w-20 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Parcela {idx + 1}
-                  </span>
-
-                  <select
-                    aria-label={`Prazo da parcela ${idx + 1}`}
-                    value={String(inst.presetDays)}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setHasCustomInstallments(true);
-                      if (raw === 'custom') {
-                        setInstallments((prev) =>
-                          prev.map((row) =>
-                            row.key === inst.key ? { ...row, presetDays: 'custom' } : row
-                          )
-                        );
-                        return;
-                      }
-                      const days = Number(raw);
-                      const nextDate = addDaysToISO(date, days);
-                      setInstallments((prev) =>
-                        prev.map((row) =>
-                          row.key === inst.key
-                            ? { ...row, presetDays: days, dataPrevista: nextDate }
-                            : row
-                        )
-                      );
-                    }}
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    {PRESET_DAY_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                    <option value="custom">Outra data...</option>
-                  </select>
-
-                  {inst.presetDays === 'custom' ? (
-                    <input
-                      type="date"
-                      value={inst.dataPrevista}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setHasCustomInstallments(true);
-                        setInstallments((prev) =>
-                          prev.map((row) =>
-                            row.key === inst.key ? { ...row, dataPrevista: val } : row
-                          )
-                        );
-                      }}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                    />
-                  ) : (
-                    <span className="text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
-                      ({formatDateBR(inst.dataPrevista)})
-                    </span>
-                  )}
-
-                  <div className="ml-auto flex items-center gap-2">
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      aria-label={`Valor da parcela ${idx + 1}`}
-                      value={inst.valorPrevisto}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setHasCustomInstallments(true);
-                        setInstallments((prev) =>
-                          prev.map((row) =>
-                            row.key === inst.key ? { ...row, valorPrevisto: val } : row
-                          )
-                        );
-                      }}
-                      className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold tabular-nums dark:border-slate-700 dark:bg-slate-950"
-                    />
-                    {installments.length > 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHasCustomInstallments(true);
-                          setInstallments((prev) =>
-                            prev.filter((row) => row.key !== inst.key)
-                          );
-                        }}
-                        className="text-xs text-rose-600 hover:underline"
-                      >
-                        Remover
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        ) : null}
 
         {/* Summary & Submit Bar (Fixo na parte inferior) */}
         <div className="fixed inset-x-0 bottom-[58px] z-20 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-6px_20px_rgba(15,23,42,0.08)] backdrop-blur-md lg:bottom-0 lg:left-64 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
