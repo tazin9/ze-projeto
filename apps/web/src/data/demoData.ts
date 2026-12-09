@@ -2,6 +2,7 @@ import type {
   AppSnapshot,
   Basket,
   BasketItem,
+  ClientRecord,
   CreditInstallment,
   OcrExtractionResult,
   Product,
@@ -11,6 +12,7 @@ import type {
   SaleItem,
 } from '../types';
 import { applySaleToProducts, roundMoney } from '../lib/calculations';
+import { DEFAULT_CITIES } from '../lib/cities';
 
 function offsetMonthISO(monthsAgo: number, day: number): string {
   const base = new Date();
@@ -334,6 +336,7 @@ export function createDemoSnapshot(): AppSnapshot {
     data: string;
     clienteNome: string;
     clienteTelefone: string;
+    cidade: string;
     formaPagamento: Sale['formaPagamento'];
     origem: Sale['origem'];
     observacao: string;
@@ -350,7 +353,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_1',
       data: offsetMonthISO(5, 8),
       clienteNome: 'Mercadinho Esperança',
-      clienteTelefone: '11988112233',
+      clienteTelefone: '35988112233',
+      cidade: 'Cássia',
       formaPagamento: 'pix',
       origem: 'manual',
       observacao: 'Pedido quinzenal',
@@ -363,7 +367,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_2',
       data: offsetMonthISO(5, 21),
       clienteNome: 'Carlos Eduardo',
-      clienteTelefone: '11991234567',
+      clienteTelefone: '35991234567',
+      cidade: 'Ibiraci',
       formaPagamento: 'dinheiro',
       origem: 'foto',
       observacao: 'Anotação de caderno',
@@ -376,7 +381,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_3',
       data: offsetMonthISO(4, 10),
       clienteNome: 'Construtora Silva Ltda',
-      clienteTelefone: '11987654321',
+      clienteTelefone: '35987654321',
+      cidade: 'Delfinópolis',
       formaPagamento: 'pix',
       origem: 'manual',
       observacao: 'Cestas para equipe da obra',
@@ -388,7 +394,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_4',
       data: offsetMonthISO(4, 24),
       clienteNome: 'Dona Lúcia Mendes',
-      clienteTelefone: '11977445566',
+      clienteTelefone: '35977445566',
+      cidade: 'Pratápolis',
       formaPagamento: 'cartao',
       origem: 'foto',
       observacao: '',
@@ -401,7 +408,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_5',
       data: offsetMonthISO(3, 6),
       clienteNome: 'Oficina Central',
-      clienteTelefone: '11996543210',
+      clienteTelefone: '35996543210',
+      cidade: 'Cássia',
       formaPagamento: 'pix',
       origem: 'manual',
       observacao: 'Vale alimentação dos funcionários',
@@ -414,7 +422,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_6',
       data: offsetMonthISO(3, 19),
       clienteNome: 'Roberto Almeida',
-      clienteTelefone: '11993334444',
+      clienteTelefone: '35993334444',
+      cidade: 'Ibiraci',
       formaPagamento: 'fiado',
       origem: 'foto',
       observacao: 'Quitado em dia',
@@ -429,7 +438,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_7',
       data: offsetMonthISO(2, 9),
       clienteNome: 'Igreja Comunidade Viva',
-      clienteTelefone: '11992221111',
+      clienteTelefone: '35992221111',
+      cidade: 'Cássia',
       formaPagamento: 'pix',
       origem: 'manual',
       observacao: 'Ação social mensal',
@@ -442,7 +452,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_8',
       data: offsetMonthISO(2, 22),
       clienteNome: 'Fernanda Costa',
-      clienteTelefone: '11985556677',
+      clienteTelefone: '35985556677',
+      cidade: 'Delfinópolis',
       formaPagamento: 'dinheiro',
       origem: 'foto',
       observacao: '',
@@ -456,7 +467,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_9',
       data: offsetMonthISO(1, 5),
       clienteNome: 'Transportadora Rápido Sul',
-      clienteTelefone: '11981119999',
+      clienteTelefone: '35981119999',
+      cidade: 'Pratápolis',
       formaPagamento: 'pix',
       origem: 'manual',
       observacao: 'Pico início de mês',
@@ -469,7 +481,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_10',
       data: offsetMonthISO(1, 16),
       clienteNome: 'Mariana Oliveira',
-      clienteTelefone: '11994448888',
+      clienteTelefone: '35994448888',
+      cidade: 'Ibiraci',
       formaPagamento: 'fiado',
       origem: 'foto',
       observacao: 'Parcelado em 2x no caderno',
@@ -486,7 +499,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_11',
       data: offsetDayISO(-11),
       clienteNome: 'José Ferreira',
-      clienteTelefone: '11997776655',
+      clienteTelefone: '35997776655',
+      cidade: 'Delfinópolis',
       formaPagamento: 'fiado',
       origem: 'foto',
       observacao: 'Combinou pagar no 5º dia útil',
@@ -502,7 +516,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_12',
       data: offsetDayISO(-4),
       clienteNome: 'Padaria Pão Quente',
-      clienteTelefone: '11983332211',
+      clienteTelefone: '35983332211',
+      cidade: 'Pratápolis',
       formaPagamento: 'pix',
       origem: 'manual',
       observacao: 'Compra avulsa semanal',
@@ -516,7 +531,8 @@ export function createDemoSnapshot(): AppSnapshot {
       id: 'vnd_13',
       data: offsetDayISO(-1),
       clienteNome: 'Patrícia Santos',
-      clienteTelefone: '11995551234',
+      clienteTelefone: '35995551234',
+      cidade: 'Cássia',
       formaPagamento: 'fiado',
       origem: 'foto',
       observacao: 'Entrega residencial',
@@ -531,11 +547,14 @@ export function createDemoSnapshot(): AppSnapshot {
   ];
 
   // Calcula lucros históricos sem alterar o estoque inicial realista cadastrado acima
+  const cityIdByName = new Map(DEFAULT_CITIES.map((c) => [c.nome, c.id]));
   const sales: Sale[] = [];
   const saleItems: SaleItem[] = [];
   const installments: CreditInstallment[] = [];
 
-  for (const spec of seedSalesSpec) {
+  seedSalesSpec.forEach((spec, specIdx) => {
+    const clientId = `cli_${specIdx + 1}`;
+    const cidadeId = cityIdByName.get(spec.cidade) ?? '';
     const applied = applySaleToProducts(initialProducts, spec.items, basketItems, spec.data);
     const valorTotal = roundMoney(
       applied.computedItems.reduce((sum, item) => sum + item.subtotal, 0)
@@ -560,6 +579,7 @@ export function createDemoSnapshot(): AppSnapshot {
         installments.push({
           id: `fp_${spec.id}_${idx + 1}`,
           vendaId: spec.id,
+          clienteId: clientId,
           clienteNome: spec.clienteNome,
           clienteTelefone: spec.clienteTelefone,
           numeroParcela: idx + 1,
@@ -568,6 +588,8 @@ export function createDemoSnapshot(): AppSnapshot {
           valorPago: roundMoney(p.valorPago),
           dataPagamento: p.dataPagamento,
           status,
+          cidadeId,
+          cidade: spec.cidade,
         });
       });
     }
@@ -575,6 +597,7 @@ export function createDemoSnapshot(): AppSnapshot {
     sales.push({
       id: spec.id,
       data: spec.data,
+      clienteId: clientId,
       clienteNome: spec.clienteNome,
       clienteTelefone: spec.clienteTelefone,
       formaPagamento: spec.formaPagamento,
@@ -585,6 +608,8 @@ export function createDemoSnapshot(): AppSnapshot {
       statusPagamento,
       observacao: spec.observacao,
       origem: spec.origem,
+      cidadeId,
+      cidade: spec.cidade,
     });
 
     applied.computedItems.forEach((item, idx) => {
@@ -594,7 +619,17 @@ export function createDemoSnapshot(): AppSnapshot {
         ...item,
       });
     });
-  }
+  });
+
+  const clients: ClientRecord[] = seedSalesSpec.map((spec, idx) => ({
+    id: `cli_${idx + 1}`,
+    nome: spec.clienteNome,
+    telefone: spec.clienteTelefone,
+    cidadeId: cityIdByName.get(spec.cidade) ?? '',
+    cidade: spec.cidade,
+    observacao: spec.observacao,
+    atualizadoEm: spec.data,
+  }));
 
   return {
     products: initialProducts,
@@ -605,6 +640,8 @@ export function createDemoSnapshot(): AppSnapshot {
     sales,
     saleItems,
     installments,
+    clients,
+    cities: DEFAULT_CITIES.map((c) => ({ ...c })),
   };
 }
 
@@ -697,7 +734,8 @@ export function simulateDemoOcrExtraction(
     mode: 'venda',
     date: today,
     partyName: 'Cláudio Pereira (Anotação Foto)',
-    partyPhone: '11998765432',
+    partyPhone: '35998765432',
+    city: 'Cássia',
     paymentMethod: 'fiado',
     totalAmount: total,
     paidAmount: 0,

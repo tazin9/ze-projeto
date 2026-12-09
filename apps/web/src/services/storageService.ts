@@ -3,6 +3,10 @@ import type {
   AppSnapshot,
   Basket,
   BasketItem,
+  CityColor,
+  CityConfig,
+  ClientRecord,
+  ClientSyncHistoryMode,
   CreditInstallment,
   EntryOrigin,
   InstallmentStatus,
@@ -24,11 +28,18 @@ import {
   computeInstallmentStatus,
   roundMoney,
 } from '../lib/calculations';
+import {
+  AVAILABLE_CITY_COLORS,
+  DEFAULT_CITIES,
+  resolveCityId,
+  resolveCityName,
+  sameCity,
+} from '../lib/cities';
 import { createId, getTodayISO } from '../lib/formatters';
 import { createDemoSnapshot, simulateDemoOcrExtraction } from '../data/demoData';
 
 const SETTINGS_KEY = 'cestagestao_settings_v1';
-const DEMO_DATA_KEY = 'cestagestao_demo_data_v1';
+const DEMO_DATA_KEY = 'cestagestao_demo_data_v3';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   mode: 'demo',
@@ -49,7 +60,9 @@ export function loadSettings(): AppSettings {
 }
 
 export function saveSettings(settings: AppSettings): void {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }
 }
 
 export function loadDemoSnapshot(): AppSnapshot {
@@ -60,7 +73,17 @@ export function loadDemoSnapshot(): AppSnapshot {
       localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(fresh));
       return fresh;
     }
-    return JSON.parse(raw) as AppSnapshot;
+    const parsed = JSON.parse(raw) as Partial<AppSnapshot>;
+    const fallback = createDemoSnapshot();
+    return {
+      ...fallback,
+      ...parsed,
+      cities:
+        Array.isArray(parsed.cities) && parsed.cities.length > 0
+          ? parsed.cities
+          : fallback.cities,
+      clients: Array.isArray(parsed.clients) ? parsed.clients : fallback.clients,
+    };
   } catch {
     const fresh = createDemoSnapshot();
     localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(fresh));
@@ -69,7 +92,9 @@ export function loadDemoSnapshot(): AppSnapshot {
 }
 
 export function saveDemoSnapshot(snapshot: AppSnapshot): void {
-  localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(snapshot));
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(DEMO_DATA_KEY, JSON.stringify(snapshot));
+  }
 }
 
 export function resetDemoSnapshot(): AppSnapshot {
@@ -135,6 +160,11 @@ function normalizeInstallmentStatus(
   return computeInstallmentStatus({ valorPrevisto, valorPago, dataPrevista }, todayISO);
 }
 
+function normalizeCityColor(val: unknown): CityColor {
+  const raw = str(val).trim().toLowerCase() as CityColor;
+  return AVAILABLE_CITY_COLORS.includes(raw) ? raw : 'slate';
+}
+
 export interface RemoteSnapshotRaw {
   products?: RawRecord[];
   baskets?: RawRecord[];
@@ -144,6 +174,8 @@ export interface RemoteSnapshotRaw {
   sales?: RawRecord[];
   saleItems?: RawRecord[];
   installments?: RawRecord[];
+  clients?: RawRecord[];
+  cities?: RawRecord[];
 }
 
 export function mapRemoteSnapshotToApp(
@@ -198,21 +230,42 @@ export function mapRemoteSnapshotToApp(
     subtotal: num(r.subtotal),
   }));
 
-  const sales: Sale[] = (raw.sales ?? []).map((r) => ({
+  const rawCities = (raw.cities ?? []).map((r) => ({
     id: str(r.id),
-    data: str(r.data),
-    clienteNome: str(r.cliente_nome ?? r.clienteNome),
-    clienteTelefone: str(r.cliente_telefone ?? r.clienteTelefone),
-    formaPagamento: normalizePaymentMethod(r.forma_pagamento ?? r.formaPagamento),
-    valorTotal: num(r.valor_total ?? r.valorTotal),
-    valorPago: num(r.valor_pago ?? r.valorPago),
-    custoTotal: num(r.custo_total ?? r.custoTotal),
-    lucroTotal: num(r.lucro_total ?? r.lucroTotal),
-    statusPagamento: normalizeSalePaymentStatus(r.status_pagamento ?? r.statusPagamento),
-    observacao: str(r.observacao),
-    origem: normalizeOrigin(r.origem),
-    fotoUrl: str(r.foto_url ?? r.fotoUrl) || undefined,
-  }));
+    nome: str(r.nome).trim(),
+    cor: normalizeCityColor(r.cor),
+    ativa: bool(r.ativa, true),
+  })).filter((c) => c.nome !== '');
+
+  const cities: CityConfig[] =
+    rawCities.length > 0 ? rawCities : DEFAULT_CITIES.map((c) => ({ ...c }));
+
+  const sales: Sale[] = (raw.sales ?? []).map((r) => {
+    const rawCity = str(r.cidade).trim();
+    const rawCityId = str(r.cidade_id ?? r.cidadeId).trim();
+    const cidadeId = resolveCityId(rawCityId, rawCity, cities);
+    const cidade = resolveCityName(cidadeId, rawCity, cities);
+    return {
+      id: str(r.id),
+      data: str(r.data),
+      clienteId: str(r.cliente_id ?? r.clienteId).trim() || undefined,
+      clienteNome: str(r.cliente_nome ?? r.clienteNome),
+      clienteTelefone: str(r.cliente_telefone ?? r.clienteTelefone),
+      formaPagamento: normalizePaymentMethod(r.forma_pagamento ?? r.formaPagamento),
+      valorTotal: num(r.valor_total ?? r.valorTotal),
+      valorPago: num(r.valor_pago ?? r.valorPago),
+      custoTotal: num(r.custo_total ?? r.custoTotal),
+      lucroTotal: num(r.lucro_total ?? r.lucroTotal),
+      statusPagamento: normalizeSalePaymentStatus(r.status_pagamento ?? r.statusPagamento),
+      observacao: str(r.observacao),
+      origem: normalizeOrigin(r.origem),
+      fotoUrl: str(r.foto_url ?? r.fotoUrl) || undefined,
+      cidadeId: cidadeId || undefined,
+      cidade,
+    };
+  });
+
+  const saleById = new Map(sales.map((s) => [s.id, s]));
 
   const saleItems: SaleItem[] = (raw.saleItems ?? []).map((r) => ({
     id: str(r.id),
@@ -228,12 +281,20 @@ export function mapRemoteSnapshotToApp(
   }));
 
   const installments: CreditInstallment[] = (raw.installments ?? []).map((r) => {
+    const vendaId = str(r.venda_id ?? r.vendaId);
+    const parentSale = saleById.get(vendaId);
     const valorPrevisto = num(r.valor_previsto ?? r.valorPrevisto);
     const valorPago = num(r.valor_pago ?? r.valorPago);
     const dataPrevista = str(r.data_prevista ?? r.dataPrevista);
+    const rawCity = str(r.cidade).trim() || parentSale?.cidade || '';
+    const rawCityId = str(r.cidade_id ?? r.cidadeId).trim() || parentSale?.cidadeId || '';
+    const cidadeId = resolveCityId(rawCityId, rawCity, cities);
+    const cidade = resolveCityName(cidadeId, rawCity, cities);
+    const clienteId = str(r.cliente_id ?? r.clienteId).trim() || parentSale?.clienteId || undefined;
     return {
       id: str(r.id),
-      vendaId: str(r.venda_id ?? r.vendaId),
+      vendaId,
+      clienteId,
       clienteNome: str(r.cliente_nome ?? r.clienteNome),
       clienteTelefone: str(r.cliente_telefone ?? r.clienteTelefone),
       numeroParcela: num(r.numero_parcela ?? r.numeroParcela, 1),
@@ -248,6 +309,24 @@ export function mapRemoteSnapshotToApp(
         dataPrevista,
         todayISO
       ),
+      cidadeId: cidadeId || undefined,
+      cidade,
+    };
+  });
+
+  const clients: ClientRecord[] = (raw.clients ?? []).map((r) => {
+    const rawCity = str(r.cidade).trim();
+    const rawCityId = str(r.cidade_id ?? r.cidadeId).trim();
+    const cidadeId = resolveCityId(rawCityId, rawCity, cities);
+    const cidade = resolveCityName(cidadeId, rawCity, cities);
+    return {
+      id: str(r.id),
+      nome: str(r.nome).trim(),
+      telefone: str(r.telefone).trim(),
+      cidadeId,
+      cidade,
+      observacao: str(r.observacao).trim(),
+      atualizadoEm: str(r.atualizado_em ?? r.atualizadoEm),
     };
   });
 
@@ -260,6 +339,8 @@ export function mapRemoteSnapshotToApp(
     sales,
     saleItems,
     installments,
+    clients,
+    cities,
   };
 }
 
@@ -322,8 +403,11 @@ export function mapSaleToRemote(input: NewSaleInput): RawRecord {
   return {
     sale: {
       data: input.data,
+      cliente_id: input.clienteId || '',
       cliente_nome: input.clienteNome,
       cliente_telefone: input.clienteTelefone,
+      cidade_id: input.cidadeId || '',
+      cidade: input.cidade,
       forma_pagamento: input.formaPagamento,
       valor_pago: input.formaPagamento === 'fiado' ? input.valorPagoInicial : undefined,
       observacao: input.observacao,
@@ -541,6 +625,61 @@ export async function persistSale(
     }));
 
     const today = getTodayISO();
+    const saleCityId = resolveCityId(input.cidadeId, input.cidade, current.cities);
+    const saleCity = resolveCityName(saleCityId, input.cidade, current.cities);
+    const clienteNome = input.clienteNome.trim() || 'Consumidor Final';
+    const clienteTelefone = input.clienteTelefone.trim();
+
+    let nextClients = current.clients;
+    let resolvedClientId = input.clienteId?.trim() || '';
+    const normalizedName = clienteNome.toLowerCase();
+
+    if (
+      normalizedName &&
+      normalizedName !== 'consumidor final' &&
+      normalizedName !== 'cliente avulso'
+    ) {
+      let existingIdx = resolvedClientId
+        ? current.clients.findIndex((c) => c.id === resolvedClientId)
+        : -1;
+      if (existingIdx < 0) {
+        existingIdx = current.clients.findIndex(
+          (c) =>
+            c.nome.trim().toLowerCase() === normalizedName &&
+            (c.cidadeId === saleCityId || !c.cidadeId)
+        );
+      }
+      if (existingIdx < 0) {
+        resolvedClientId = resolvedClientId || createId('cli');
+        nextClients = [
+          ...current.clients,
+          {
+            id: resolvedClientId,
+            nome: clienteNome,
+            telefone: clienteTelefone,
+            cidadeId: saleCityId,
+            cidade: saleCity,
+            observacao: '',
+            atualizadoEm: today,
+          },
+        ];
+      } else {
+        resolvedClientId = current.clients[existingIdx].id;
+        nextClients = current.clients.map((c, idx) => {
+          if (idx !== existingIdx) return c;
+          const nextCityId = c.cidadeId || saleCityId;
+          const nextCityName = resolveCityName(nextCityId, c.cidade || saleCity, current.cities);
+          return {
+            ...c,
+            telefone: c.telefone || clienteTelefone,
+            cidadeId: nextCityId,
+            cidade: nextCityName,
+            atualizadoEm: today,
+          };
+        });
+      }
+    }
+
     const newInstallments = isFiado
       ? (input.parcelas && input.parcelas.length > 0
           ? input.parcelas
@@ -553,8 +692,9 @@ export async function persistSale(
         ).map((p, idx) => ({
           id: createId('fp'),
           vendaId,
-          clienteNome: input.clienteNome || 'Cliente sem nome',
-          clienteTelefone: input.clienteTelefone,
+          clienteId: resolvedClientId || undefined,
+          clienteNome: clienteNome || 'Cliente sem nome',
+          clienteTelefone,
           numeroParcela: idx + 1,
           dataPrevista: p.dataPrevista,
           valorPrevisto: roundMoney(p.valorPrevisto),
@@ -563,6 +703,8 @@ export async function persistSale(
           status: (p.dataPrevista < today ? 'Atrasado' : 'Pendente') as
             | 'Atrasado'
             | 'Pendente',
+          cidadeId: saleCityId || undefined,
+          cidade: saleCity,
         }))
       : [];
 
@@ -573,8 +715,9 @@ export async function persistSale(
         {
           id: vendaId,
           data: input.data,
-          clienteNome: input.clienteNome || 'Consumidor Final',
-          clienteTelefone: input.clienteTelefone,
+          clienteId: resolvedClientId || undefined,
+          clienteNome,
+          clienteTelefone,
           formaPagamento: input.formaPagamento,
           valorTotal,
           valorPago,
@@ -583,17 +726,198 @@ export async function persistSale(
           statusPagamento,
           observacao: input.observacao,
           origem: input.origem,
+          cidadeId: saleCityId || undefined,
+          cidade: saleCity,
         },
         ...current.sales,
       ],
       saleItems: [...newSaleItems, ...current.saleItems],
       installments: [...newInstallments, ...current.installments],
+      clients: nextClients,
     };
     saveDemoSnapshot(next);
     return next;
   }
 
   const res = await postToAppsScript(settings, 'recordSale', mapSaleToRemote(input));
+  return mapRemoteSnapshotToApp(res.data ?? {});
+}
+
+export async function persistClient(
+  settings: AppSettings,
+  current: AppSnapshot,
+  client: ClientRecord,
+  syncHistoryMode: ClientSyncHistoryMode = 'none',
+  previousName?: string
+): Promise<AppSnapshot> {
+  const cleanName = client.nome.trim();
+  if (!cleanName) {
+    throw new Error('Nome do cliente é obrigatório.');
+  }
+  const cleanCityId = resolveCityId(client.cidadeId, client.cidade, current.cities);
+  const cleanCity = resolveCityName(cleanCityId, client.cidade, current.cities);
+  const cleanPhone = client.telefone.trim();
+  const cleanObs = client.observacao.trim();
+  const today = getTodayISO();
+
+  if (settings.mode === 'demo') {
+    const duplicate = current.clients.find(
+      (c) =>
+        c.id !== client.id &&
+        c.nome.trim().toLowerCase() === cleanName.toLowerCase() &&
+        resolveCityId(c.cidadeId, c.cidade, current.cities) === cleanCityId
+    );
+    if (duplicate) {
+      throw new Error(
+        cleanCity
+          ? `Já existe um cliente chamado "${cleanName}" em ${cleanCity}.`
+          : `Já existe um cliente chamado "${cleanName}".`
+      );
+    }
+
+    const matchKey = (previousName?.trim() || cleanName).toLowerCase();
+    let existingIdx = client.id
+      ? current.clients.findIndex((c) => c.id === client.id)
+      : -1;
+    if (existingIdx < 0) {
+      existingIdx = current.clients.findIndex(
+        (c) =>
+          c.nome.trim().toLowerCase() === matchKey &&
+          resolveCityId(c.cidadeId, c.cidade, current.cities) === cleanCityId
+      );
+    }
+
+    const savedClient: ClientRecord = {
+      id: client.id || (existingIdx >= 0 ? current.clients[existingIdx].id : createId('cli')),
+      nome: cleanName,
+      telefone: cleanPhone,
+      cidadeId: cleanCityId,
+      cidade: cleanCity,
+      observacao: cleanObs,
+      atualizadoEm: today,
+    };
+
+    const nextClients =
+      existingIdx >= 0
+        ? current.clients.map((c, idx) => (idx === existingIdx ? savedClient : c))
+        : [...current.clients, savedClient];
+
+    const targetKeys = new Set([cleanName.toLowerCase()]);
+    if (previousName?.trim()) targetKeys.add(previousName.trim().toLowerCase());
+
+    const matchesSale = (s: { clienteId?: string; clienteNome: string }) =>
+      s.clienteId
+        ? s.clienteId === savedClient.id
+        : targetKeys.has(s.clienteNome.trim().toLowerCase());
+
+    let nextSales = current.sales;
+    let nextInstallments = current.installments;
+
+    if (syncHistoryMode === 'missing_only' || syncHistoryMode === 'all') {
+      nextSales = current.sales.map((s) => {
+        if (!matchesSale(s)) return s;
+        if (syncHistoryMode === 'all') {
+          return {
+            ...s,
+            clienteId: savedClient.id,
+            clienteNome: cleanName,
+            clienteTelefone: cleanPhone || s.clienteTelefone,
+            cidadeId: cleanCityId || undefined,
+            cidade: cleanCity,
+          };
+        }
+        if (!resolveCityId(s.cidadeId, s.cidade, current.cities) && cleanCityId) {
+          return {
+            ...s,
+            clienteId: s.clienteId || savedClient.id,
+            cidadeId: cleanCityId,
+            cidade: cleanCity,
+          };
+        }
+        return s;
+      });
+
+      nextInstallments = current.installments.map((inst) => {
+        if (!matchesSale(inst)) return inst;
+        if (syncHistoryMode === 'all') {
+          return {
+            ...inst,
+            clienteId: savedClient.id,
+            clienteNome: cleanName,
+            clienteTelefone: cleanPhone || inst.clienteTelefone,
+            cidadeId: cleanCityId || undefined,
+            cidade: cleanCity,
+          };
+        }
+        if (!resolveCityId(inst.cidadeId, inst.cidade, current.cities) && cleanCityId) {
+          return {
+            ...inst,
+            clienteId: inst.clienteId || savedClient.id,
+            cidadeId: cleanCityId,
+            cidade: cleanCity,
+          };
+        }
+        return inst;
+      });
+    }
+
+    const next: AppSnapshot = {
+      ...current,
+      clients: nextClients,
+      sales: nextSales,
+      installments: nextInstallments,
+    };
+    saveDemoSnapshot(next);
+    return next;
+  }
+
+  const res = await postToAppsScript(settings, 'saveClient', {
+    client: {
+      id: client.id,
+      nome: cleanName,
+      telefone: cleanPhone,
+      cidade_id: cleanCityId,
+      cidade: cleanCity,
+      observacao: cleanObs,
+    },
+    syncHistoryMode,
+    previousName: previousName?.trim() || '',
+  });
+  return mapRemoteSnapshotToApp(res.data ?? {});
+}
+
+export async function persistCities(
+  settings: AppSettings,
+  current: AppSnapshot,
+  cities: CityConfig[]
+): Promise<AppSnapshot> {
+  const seen = new Set<string>();
+  const sanitized = cities
+    .map((c) => ({
+      ...c,
+      id: c.id || createId('cid'),
+      nome: c.nome.trim(),
+    }))
+    .filter((c) => {
+      if (!c.nome) return false;
+      const exists = Array.from(seen).some((n) => sameCity(n, c.nome));
+      if (exists) return false;
+      seen.add(c.nome);
+      return true;
+    });
+
+  if (settings.mode === 'demo') {
+    const next: AppSnapshot = {
+      ...current,
+      cities: sanitized,
+    };
+    saveDemoSnapshot(next);
+    return next;
+  }
+
+  const res = await postToAppsScript(settings, 'saveCities', {
+    cities: sanitized,
+  });
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 

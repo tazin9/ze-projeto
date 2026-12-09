@@ -67,9 +67,39 @@ export interface PurchaseItem {
   subtotal: number;
 }
 
+export type CityColor =
+  | 'emerald'
+  | 'blue'
+  | 'amber'
+  | 'purple'
+  | 'rose'
+  | 'teal'
+  | 'indigo'
+  | 'slate';
+
+export interface CityConfig {
+  id: string;
+  nome: string;
+  cor: CityColor;
+  ativa: boolean;
+}
+
+export interface ClientRecord {
+  id: string;
+  nome: string;
+  telefone: string;
+  cidadeId: string;
+  cidade: string;
+  observacao: string;
+  atualizadoEm: string;
+}
+
+export type ClientSyncHistoryMode = 'none' | 'missing_only' | 'all';
+
 export interface Sale {
   id: string;
   data: string; // YYYY-MM-DD
+  clienteId?: string;
   clienteNome: string;
   clienteTelefone: string;
   formaPagamento: PaymentMethod;
@@ -81,6 +111,8 @@ export interface Sale {
   observacao: string;
   origem: EntryOrigin;
   fotoUrl?: string;
+  cidadeId?: string;
+  cidade: string;
 }
 
 export interface SaleItem {
@@ -99,6 +131,7 @@ export interface SaleItem {
 export interface CreditInstallment {
   id: string;
   vendaId: string;
+  clienteId?: string;
   clienteNome: string;
   clienteTelefone: string;
   numeroParcela: number;
@@ -107,6 +140,8 @@ export interface CreditInstallment {
   valorPago: number;
   dataPagamento: string;
   status: InstallmentStatus;
+  cidadeId?: string;
+  cidade: string;
 }
 
 export interface AppSnapshot {
@@ -118,6 +153,8 @@ export interface AppSnapshot {
   sales: Sale[];
   saleItems: SaleItem[];
   installments: CreditInstallment[];
+  clients: ClientRecord[];
+  cities: CityConfig[];
 }
 
 export interface AppSettings {
@@ -147,6 +184,7 @@ export interface OcrExtractionResult {
   date: string;
   partyName: string;
   partyPhone: string;
+  city?: string;
   paymentMethod: PaymentMethod;
   totalAmount: number;
   paidAmount: number;
@@ -172,8 +210,11 @@ export interface NewPurchaseInput {
 
 export interface NewSaleInput {
   data: string;
+  clienteId?: string;
   clienteNome: string;
   clienteTelefone: string;
+  cidadeId?: string;
+  cidade: string;
   formaPagamento: PaymentMethod;
   valorPagoInicial: number;
   observacao: string;

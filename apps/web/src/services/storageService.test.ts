@@ -1,12 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_SETTINGS,
   mapBasketToRemote,
   mapProductToRemote,
   mapPurchaseToRemote,
   mapRemoteSnapshotToApp,
   mapSaleToRemote,
+  persistClient,
+  persistSale,
 } from './storageService';
-import type { Basket, BasketItem, NewPurchaseInput, NewSaleInput, Product } from '../types';
+import { DEFAULT_CITIES } from '../lib/cities';
+import type {
+  AppSnapshot,
+  Basket,
+  BasketItem,
+  NewPurchaseInput,
+  NewSaleInput,
+  Product,
+} from '../types';
 
 describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => {
   it('converte snapshot remoto completo do Code.gs para AppSnapshot', () => {
@@ -74,6 +85,7 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
             observacao: '',
             origem: 'manual',
             foto_url: '',
+            cidade: 'Cássia',
           },
         ],
         saleItems: [
@@ -102,7 +114,22 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
             valor_pago: 0,
             data_pagamento: '',
             status: 'pendente',
+            cidade: '',
           },
+        ],
+        clients: [
+          {
+            id: 'cli_1',
+            nome: 'Maria',
+            telefone: '11999998888',
+            cidade: 'Cássia',
+            observacao: 'Centro',
+            atualizado_em: '2026-12-05',
+          },
+        ],
+        cities: [
+          { id: 'cid_1', nome: 'Cássia', cor: 'emerald', ativa: true },
+          { id: 'cid_2', nome: 'Ibiraci', cor: 'blue', ativa: true },
         ],
       },
       '2026-12-09'
@@ -129,10 +156,31 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
       valorPago: 40,
       lucroTotal: 30,
       statusPagamento: 'parcial',
+      cidadeId: 'cid_1',
+      cidade: 'Cássia',
     });
     expect(app.saleItems[0].custoUnitarioSnapshot).toBe(70);
     // Parcela com vencimento 2026-12-01 comparada a hoje 2026-12-09 vira Atrasado
+    // E herda cidade da venda pai quando vier vazia
     expect(app.installments[0].status).toBe('Atrasado');
+    expect(app.installments[0].cidadeId).toBe('cid_1');
+    expect(app.installments[0].cidade).toBe('Cássia');
+    expect(app.clients[0]).toMatchObject({
+      nome: 'Maria',
+      cidadeId: 'cid_1',
+      cidade: 'Cássia',
+    });
+    expect(app.cities).toHaveLength(2);
+  });
+
+  it('usa DEFAULT_CITIES quando snapshot remoto não envia aba Cidades', () => {
+    const app = mapRemoteSnapshotToApp({}, '2026-12-09');
+    expect(app.cities.map((c) => c.nome)).toEqual([
+      'Cássia',
+      'Ibiraci',
+      'Delfinópolis',
+      'Pratápolis',
+    ]);
   });
 
   it('mapeia produto, cesta, compra e venda para formato snake_case esperado pelo Code.gs', () => {
@@ -215,8 +263,11 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
 
     const saleInput: NewSaleInput = {
       data: '2026-12-09',
+      clienteId: 'cli_joao',
       clienteNome: 'João',
       clienteTelefone: '11999990000',
+      cidadeId: 'cid_ibiraci',
+      cidade: 'Ibiraci',
       formaPagamento: 'fiado',
       valorPagoInicial: 50,
       observacao: 'Entrada + 1x',
@@ -235,8 +286,11 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
     expect(mapSaleToRemote(saleInput)).toEqual({
       sale: {
         data: '2026-12-09',
+        cliente_id: 'cli_joao',
         cliente_nome: 'João',
         cliente_telefone: '11999990000',
+        cidade_id: 'cid_ibiraci',
+        cidade: 'Ibiraci',
         forma_pagamento: 'fiado',
         valor_pago: 50,
         observacao: 'Entrada + 1x',
@@ -261,5 +315,98 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
         },
       ],
     });
+  });
+
+  it('impede cadastro duplicado na mesma cidade e vincula clienteId único em vendas demo', async () => {
+    const emptySnapshot: AppSnapshot = {
+      products: [
+        {
+          id: 'p1',
+          nome: 'Arroz',
+          categoria: 'Grãos',
+          unidade: 'un',
+          estoqueAtual: 10,
+          estoqueMinimo: 2,
+          custoMedio: 20,
+          ultimoCusto: 20,
+          precoVenda: 30,
+          ativo: true,
+          atualizadoEm: '2026-12-09',
+        },
+      ],
+      baskets: [],
+      basketItems: [],
+      purchases: [],
+      purchaseItems: [],
+      sales: [],
+      saleItems: [],
+      installments: [],
+      clients: [
+        {
+          id: 'cli_1',
+          nome: 'Maria Silva',
+          telefone: '35999991111',
+          cidadeId: 'cid_cassia',
+          cidade: 'Cássia',
+          observacao: '',
+          atualizadoEm: '2026-12-09',
+        },
+      ],
+      cities: DEFAULT_CITIES,
+    };
+
+    // Bloqueia duplicata com mesmo nome na mesma cidade
+    await expect(
+      persistClient(DEFAULT_SETTINGS, emptySnapshot, {
+        id: 'cli_2',
+        nome: 'maria silva',
+        telefone: '',
+        cidadeId: 'cid_cassia',
+        cidade: 'Cássia',
+        observacao: '',
+        atualizadoEm: '2026-12-09',
+      })
+    ).rejects.toThrow(/Já existe um cliente/);
+
+    // Permite mesmo nome em outra cidade e gera clienteId distinto
+    const withHomonym = await persistClient(DEFAULT_SETTINGS, emptySnapshot, {
+      id: 'cli_2',
+      nome: 'Maria Silva',
+      telefone: '35988882222',
+      cidadeId: 'cid_ibiraci',
+      cidade: 'Ibiraci',
+      observacao: '',
+      atualizadoEm: '2026-12-09',
+    });
+    expect(withHomonym.clients).toHaveLength(2);
+
+    // Venda para cli_2 vincula clienteId e cidadeId exatos
+    const afterSale = await persistSale(DEFAULT_SETTINGS, withHomonym, {
+      data: '2026-12-09',
+      clienteId: 'cli_2',
+      clienteNome: 'Maria Silva',
+      clienteTelefone: '35988882222',
+      cidadeId: 'cid_ibiraci',
+      cidade: 'Ibiraci',
+      formaPagamento: 'pix',
+      valorPagoInicial: 30,
+      observacao: '',
+      origem: 'manual',
+      items: [
+        {
+          tipo: 'produto',
+          itemId: 'p1',
+          itemNome: 'Arroz',
+          quantidade: 1,
+          precoUnitario: 30,
+        },
+      ],
+    });
+    expect(afterSale.sales[0]).toMatchObject({
+      clienteId: 'cli_2',
+      cidadeId: 'cid_ibiraci',
+      cidade: 'Ibiraci',
+    });
+    expect(afterSale.clients).toHaveLength(2);
   });
 });

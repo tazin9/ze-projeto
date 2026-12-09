@@ -5,6 +5,7 @@ import {
   ChevronDown,
   FileText,
   Loader2,
+  MapPin,
   PackagePlus,
   Plus,
   Sparkles,
@@ -20,8 +21,10 @@ import {
 } from '../lib/calculations';
 import { createId, formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
+import { CITY_COLOR_META, findCityById, findCityConfig, resolveCityId } from '../lib/cities';
 import type { EntryOrigin, PaymentMethod, Product } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { CityBadge } from '../components/ui/CityBadge';
 
 interface DraftLine {
   key: string;
@@ -56,6 +59,7 @@ export function EntryPage() {
   const {
     snapshot,
     settings,
+    activeCity,
     extractFromImage,
     recordSale,
     recordPurchase,
@@ -68,7 +72,11 @@ export function EntryPage() {
   const [origin, setOrigin] = useState<EntryOrigin>('foto');
   const [date, setDate] = useState<string>(() => getTodayISO());
   const [partyName, setPartyName] = useState('');
+  const [selectedClientId, setSelectedClientId] = useState('');
   const [partyPhone, setPartyPhone] = useState('');
+  const [cityId, setCityId] = useState<string>(() => (activeCity !== 'all' ? activeCity : ''));
+  const [cityTouchedManually, setCityTouchedManually] = useState(false);
+  const [showClientSuggestions, setShowClientSuggestions] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('pix');
   const [installmentCount, setInstallmentCount] = useState<number>(1);
   const [firstDueDays, setFirstDueDays] = useState<number>(0);
@@ -78,6 +86,7 @@ export function EntryPage() {
   const [photo, setPhoto] = useState<CompressedImage | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
   const [ocrError, setOcrError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [ocrDone, setOcrDone] = useState(false);
 
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -117,6 +126,81 @@ export function EntryPage() {
     () => snapshot.baskets.filter((b) => b.ativo),
     [snapshot.baskets]
   );
+  const activeCities = useMemo(
+    () => snapshot.cities.filter((c) => c.ativa),
+    [snapshot.cities]
+  );
+
+  const selectedCityObj = useMemo(
+    () => findCityById(cityId, snapshot.cities),
+    [cityId, snapshot.cities]
+  );
+
+  const clientCatalog = useMemo(() => {
+    const map = new Map<
+      string,
+      { id: string; nome: string; telefone: string; cidadeId: string; cidade: string }
+    >();
+    for (const c of snapshot.clients) {
+      const k = `id:${c.id}`;
+      const cCityId = resolveCityId(c.cidadeId, c.cidade, snapshot.cities);
+      const cCityObj = findCityById(cCityId, snapshot.cities);
+      map.set(k, {
+        id: c.id,
+        nome: c.nome.trim(),
+        telefone: c.telefone,
+        cidadeId: cCityId,
+        cidade: cCityObj?.nome ?? c.cidade,
+      });
+    }
+    const nameCitySeen = new Set(
+      Array.from(map.values()).map((c) => `${c.nome.toLowerCase()}::${c.cidadeId}`)
+    );
+    for (const s of snapshot.sales) {
+      const cleanName = s.clienteNome.trim();
+      const lower = cleanName.toLowerCase();
+      if (!lower || lower === 'consumidor final' || lower === 'cliente avulso') continue;
+      if (s.clienteId && map.has(`id:${s.clienteId}`)) continue;
+      const sCityId = resolveCityId(s.cidadeId, s.cidade, snapshot.cities);
+      const sig = `${lower}::${sCityId}`;
+      if (nameCitySeen.has(sig)) continue;
+      nameCitySeen.add(sig);
+      const sCityObj = findCityById(sCityId, snapshot.cities);
+      map.set(`sale:${sig}`, {
+        id: s.clienteId || '',
+        nome: cleanName,
+        telefone: s.clienteTelefone || '',
+        cidadeId: sCityId,
+        cidade: sCityObj?.nome ?? s.cidade,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (activeCity !== 'all') {
+        const aMatch = a.cidadeId === activeCity ? 0 : 1;
+        const bMatch = b.cidadeId === activeCity ? 0 : 1;
+        if (aMatch !== bMatch) return aMatch - bMatch;
+      }
+      return a.nome.localeCompare(b.nome);
+    });
+  }, [snapshot.clients, snapshot.sales, snapshot.cities, activeCity]);
+
+  const matchingClients = useMemo(() => {
+    if (mode !== 'venda') return [];
+    const q = partyName.trim().toLowerCase();
+    const list = q
+      ? clientCatalog.filter(
+          (c) =>
+            c.nome.toLowerCase().includes(q) ||
+            c.cidade.toLowerCase().includes(q)
+        )
+      : clientCatalog;
+    return list.slice(0, 6);
+  }, [clientCatalog, mode, partyName]);
+
+  useEffect(() => {
+    if (cityTouchedManually) return;
+    setCityId(activeCity !== 'all' ? activeCity : '');
+  }, [activeCity, cityTouchedManually]);
 
   const totalAmount = useMemo(
     () => roundMoney(lines.reduce((s, l) => s + l.quantidade * l.valorUnitario, 0)),
@@ -163,8 +247,44 @@ export function EntryPage() {
     setLines([]);
   }
 
+  function resolveCityFromPartyOrOcr(rawPartyName: string, rawOcrCity?: string) {
+    const matchedCity = findCityConfig(rawOcrCity, activeCities);
+    if (matchedCity) {
+      setCityId(matchedCity.id);
+      return;
+    }
+    const clientMatch = clientCatalog.find(
+      (c) =>
+        c.nome.toLowerCase() === rawPartyName.trim().toLowerCase() &&
+        (!cityId || !c.cidadeId || c.cidadeId === cityId)
+    );
+    if (clientMatch) {
+      if (clientMatch.id) setSelectedClientId(clientMatch.id);
+      if (clientMatch.cidadeId) setCityId(clientMatch.cidadeId);
+    }
+  }
+
+  function applyClientSuggestion(client: {
+    id: string;
+    nome: string;
+    telefone: string;
+    cidadeId: string;
+    cidade: string;
+  }) {
+    setSelectedClientId(client.id);
+    setPartyName(client.nome);
+    if (client.telefone) setPartyPhone(client.telefone);
+    if (client.cidadeId) {
+      setCityId(client.cidadeId);
+      setCityTouchedManually(true);
+      setFormError(null);
+    }
+    setShowClientSuggestions(false);
+  }
+
   async function processPhotoFile(file: File) {
     setOcrError(null);
+    setFormError(null);
     setIsExtracting(true);
     setOcrDone(false);
     try {
@@ -183,6 +303,7 @@ export function EntryPage() {
       if (mode === 'venda') {
         setPaymentMethod(result.paymentMethod || 'pix');
         setInitialPaid(result.paidAmount || 0);
+        resolveCityFromPartyOrOcr(result.partyName || '', result.city);
       }
 
       const mappedLines: DraftLine[] = result.items.map((item, idx) => {
@@ -256,6 +377,7 @@ export function EntryPage() {
 
   async function handleDemoSimulateOcr() {
     setOcrError(null);
+    setFormError(null);
     setIsExtracting(true);
     try {
       const result = await extractFromImage(mode, '', 'image/jpeg');
@@ -267,6 +389,7 @@ export function EntryPage() {
       if (mode === 'venda') {
         setPaymentMethod(result.paymentMethod);
         setInitialPaid(result.paidAmount || 0);
+        resolveCityFromPartyOrOcr(result.partyName || '', result.city);
       }
       setLines(
         result.items.map((item, idx) => {
@@ -497,12 +620,21 @@ export function EntryPage() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    setFormError(null);
     if (lines.some((l) => !l.itemId)) {
-      setOcrError('Associe ou cadastre todos os itens novos antes de salvar o lançamento.');
+      const msg = 'Associe ou cadastre todos os itens novos antes de salvar o lançamento.';
+      setOcrError(msg);
+      setFormError(msg);
       return;
     }
     const validLines = lines.filter((l) => l.itemId && l.quantidade > 0);
     if (validLines.length === 0) return;
+
+    if (mode === 'venda' && !cityId) {
+      setOpenSections((prev) => ({ ...prev, details: true }));
+      setFormError('Selecione a cidade desta venda antes de salvar.');
+      return;
+    }
 
     if (mode === 'compra') {
       await recordPurchase({
@@ -563,8 +695,11 @@ export function EntryPage() {
 
       await recordSale({
         data: date,
+        clienteId: selectedClientId || undefined,
         clienteNome: partyName.trim() || 'Consumidor Final',
         clienteTelefone: partyPhone.trim(),
+        cidadeId: cityId,
+        cidade: selectedCityObj?.nome ?? '',
         formaPagamento: paymentMethod,
         valorPagoInicial: isFiado ? initialPaid : totalAmount,
         observacao: combinedNotes,
@@ -736,7 +871,10 @@ export function EntryPage() {
                 {mode === 'venda' ? '1. Dados da Venda' : '1. Dados da Compra'}
               </span>
               {mode === 'venda' ? (
-                <StatusBadge label={paymentMethod.toUpperCase()} variant={paymentMethod === 'fiado' ? 'amber' : 'slate'} />
+                <div className="flex items-center gap-1.5">
+                  <CityBadge city={selectedCityObj?.nome} cities={snapshot.cities} compact />
+                  <StatusBadge label={paymentMethod.toUpperCase()} variant={paymentMethod === 'fiado' ? 'amber' : 'slate'} />
+                </div>
               ) : null}
             </div>
             <ChevronDown
@@ -763,7 +901,7 @@ export function EntryPage() {
               />
             </div>
 
-            <div>
+            <div className="relative">
               <label htmlFor="entry-party" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {mode === 'venda' ? 'Cliente' : 'Fornecedor / Atacado'}
               </label>
@@ -771,10 +909,53 @@ export function EntryPage() {
                 id="entry-party"
                 type="text"
                 value={partyName}
-                onChange={(e) => setPartyName(e.target.value)}
+                onFocus={() => mode === 'venda' && setShowClientSuggestions(true)}
+                onBlur={() => setTimeout(() => setShowClientSuggestions(false), 160)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPartyName(val);
+                  if (mode === 'venda') {
+                    setShowClientSuggestions(true);
+                    const matchesByName = clientCatalog.filter(
+                      (c) => c.nome.toLowerCase() === val.trim().toLowerCase()
+                    );
+                    const exact =
+                      matchesByName.find((c) => cityId && c.cidadeId === cityId) ??
+                      (matchesByName.length === 1 ? matchesByName[0] : undefined);
+                    if (exact) {
+                      setSelectedClientId(exact.id);
+                      if (!partyPhone && exact.telefone) setPartyPhone(exact.telefone);
+                      if (exact.cidadeId && !cityTouchedManually) {
+                        setCityId(exact.cidadeId);
+                      }
+                    } else {
+                      setSelectedClientId('');
+                    }
+                  }
+                }}
                 placeholder={mode === 'venda' ? 'Ex: Maria Silva' : 'Ex: Atacadão'}
                 className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
               />
+              {mode === 'venda' && showClientSuggestions && matchingClients.length > 0 ? (
+                <div className="absolute right-0 left-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+                  {matchingClients.map((c) => (
+                    <button
+                      key={`${c.id || c.nome}_${c.cidadeId}`}
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applyClientSuggestion(c);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-emerald-50 dark:hover:bg-slate-800"
+                    >
+                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                        {c.nome}
+                      </span>
+                      <CityBadge city={c.cidade} cities={snapshot.cities} compact />
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             {mode === 'venda' ? (
@@ -857,6 +1038,40 @@ export function EntryPage() {
                     <option value={60}>60 dias</option>
                     <option value={90}>90 dias</option>
                   </select>
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                    Cidade da Venda <span className="text-rose-500">*</span>
+                  </span>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {activeCities.map((c) => {
+                      const selected = cityId === c.id;
+                      const meta = CITY_COLOR_META[c.cor] ?? CITY_COLOR_META.slate;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setCityId(c.id);
+                            setCityTouchedManually(true);
+                            setFormError(null);
+                          }}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                            selected ? meta.pillActiveClass : meta.pillIdleClass
+                          }`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              selected ? 'bg-white/90' : meta.dotClass
+                            }`}
+                          />
+                          {c.nome}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </>
             ) : (
@@ -1259,6 +1474,15 @@ export function EntryPage() {
         </section>
 
         {/* Summary & Submit Bar (Fixo na parte inferior) */}
+        {formError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/50 dark:text-rose-200"
+          >
+            {formError}
+          </div>
+        ) : null}
+
         <div className="fixed inset-x-0 bottom-[58px] z-20 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-6px_20px_rgba(15,23,42,0.08)] backdrop-blur-md lg:bottom-0 lg:left-64 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-5">

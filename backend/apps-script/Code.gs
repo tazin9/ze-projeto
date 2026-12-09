@@ -13,6 +13,13 @@ const HEADER_BG_COLOR = '#059669';
 const HEADER_TEXT_COLOR = '#FFFFFF';
 const GEMINI_MODEL = 'gemini-2.5-flash';
 
+const DEFAULT_CITIES = [
+  { id: 'cid_cassia', nome: 'Cássia', cor: 'emerald', ativa: true },
+  { id: 'cid_ibiraci', nome: 'Ibiraci', cor: 'blue', ativa: true },
+  { id: 'cid_delfinopolis', nome: 'Delfinópolis', cor: 'amber', ativa: true },
+  { id: 'cid_pratapolis', nome: 'Pratápolis', cor: 'purple', ativa: true },
+];
+
 const SHEET_SCHEMAS = {
   Produtos: {
     headers: [
@@ -66,6 +73,9 @@ const SHEET_SCHEMAS = {
       'observacao',
       'origem',
       'foto_url',
+      'cidade',
+      'cliente_id',
+      'cidade_id',
     ],
     numericFields: ['valor_total', 'valor_pago', 'custo_total', 'lucro_total'],
     booleanFields: [],
@@ -98,9 +108,22 @@ const SHEET_SCHEMAS = {
       'valor_pago',
       'data_pagamento',
       'status',
+      'cidade',
+      'cliente_id',
+      'cidade_id',
     ],
     numericFields: ['numero_parcela', 'valor_previsto', 'valor_pago'],
     booleanFields: [],
+  },
+  Clientes: {
+    headers: ['id', 'nome', 'telefone', 'cidade', 'observacao', 'atualizado_em', 'cidade_id'],
+    numericFields: [],
+    booleanFields: [],
+  },
+  Cidades: {
+    headers: ['id', 'nome', 'cor', 'ativa'],
+    numericFields: [],
+    booleanFields: ['ativa'],
   },
 };
 
@@ -142,6 +165,12 @@ function setupPlanilha() {
       .setFontWeight('bold');
     sheet.setFrozenRows(1);
   });
+
+  // Popula a aba Cidades com as 4 praças iniciais se ainda estiver vazia
+  const citiesSheet = ss.getSheetByName('Cidades');
+  if (citiesSheet && citiesSheet.getLastRow() < 2) {
+    appendRowsBatch_(citiesSheet, SHEET_SCHEMAS.Cidades.headers, DEFAULT_CITIES);
+  }
 
   // Garante que a planilha esteja dentro da pasta DRIVE_FOLDER_ID e cria subpasta Comprovantes
   const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
@@ -238,6 +267,12 @@ function doPost(e) {
 
       case 'payInstallment':
         return jsonResponse_(handlePayInstallment_(ss, payload));
+
+      case 'saveClient':
+        return jsonResponse_(handleSaveClient_(ss, payload));
+
+      case 'saveCities':
+        return jsonResponse_(handleSaveCities_(ss, payload));
 
       case 'extractFromImage':
         return jsonResponse_(handleExtractFromImage_(ss, payload, props));
@@ -613,6 +648,96 @@ function handleRecordSale_(ss, payload) {
     const statusPagamento = resolvePaymentStatus_(valorTotal, valorPago);
     const clienteNome = String(sale.cliente_nome || 'Cliente avulso').trim();
     const clienteTelefone = String(sale.cliente_telefone || '').trim();
+    let cidade = String(sale.cidade || '').trim();
+    let cidadeId = String(sale.cidade_id || '').trim();
+
+    const citiesSheet = getOptionalSheet_(ss, 'Cidades');
+    const citiesList =
+      citiesSheet && citiesSheet.getLastRow() >= 2
+        ? readSheetObjects_(citiesSheet, SHEET_SCHEMAS.Cidades)
+        : DEFAULT_CITIES;
+
+    if (!cidadeId && cidade) {
+      const matchedCity = citiesList.find(function (c) {
+        return String(c.nome || '').trim().toLowerCase() === cidade.toLowerCase();
+      });
+      if (matchedCity) cidadeId = matchedCity.id;
+    } else if (cidadeId && !cidade) {
+      const matchedCityById = citiesList.find(function (c) {
+        return c.id === cidadeId;
+      });
+      if (matchedCityById) cidade = matchedCityById.nome;
+    }
+
+    // Resolve ou auto-cadastra cliente com ID único na aba Clientes
+    let resolvedClientId = String(sale.cliente_id || '').trim();
+    const normalizedClientKey = clienteNome.toLowerCase();
+    if (
+      normalizedClientKey &&
+      normalizedClientKey !== 'consumidor final' &&
+      normalizedClientKey !== 'cliente avulso'
+    ) {
+      const clientsSheet = getOrCreateSheetWithSchema_(ss, 'Clientes', SHEET_SCHEMAS.Clientes);
+      const existingClients = readSheetObjects_(clientsSheet, SHEET_SCHEMAS.Clientes);
+      let clientIdx = resolvedClientId
+        ? existingClients.findIndex(function (c) {
+            return c.id === resolvedClientId;
+          })
+        : -1;
+      if (clientIdx < 0) {
+        clientIdx = existingClients.findIndex(function (c) {
+          const sameName = String(c.nome || '').trim().toLowerCase() === normalizedClientKey;
+          const cCityId = String(c.cidade_id || '').trim();
+          const cCityName = String(c.cidade || '').trim().toLowerCase();
+          return (
+            sameName &&
+            ((cidadeId && cCityId === cidadeId) ||
+              (cidade && cCityName === cidade.toLowerCase()) ||
+              (!cCityId && !cCityName))
+          );
+        });
+      }
+
+      if (clientIdx < 0) {
+        resolvedClientId = resolvedClientId || generateId_('cli');
+        const newClient = {
+          id: resolvedClientId,
+          nome: clienteNome,
+          telefone: clienteTelefone,
+          cidade: cidade,
+          observacao: '',
+          atualizado_em: nowIso,
+          cidade_id: cidadeId,
+        };
+        clientsSheet.appendRow(objectToRow_(newClient, SHEET_SCHEMAS.Clientes.headers));
+      } else {
+        const targetClient = existingClients[clientIdx];
+        resolvedClientId = targetClient.id || resolvedClientId || generateId_('cli');
+        targetClient.id = resolvedClientId;
+        let changedClient = false;
+        if (!String(targetClient.cidade_id || '').trim() && cidadeId) {
+          targetClient.cidade_id = cidadeId;
+          changedClient = true;
+        }
+        if (!String(targetClient.cidade || '').trim() && cidade) {
+          targetClient.cidade = cidade;
+          changedClient = true;
+        }
+        if (!String(targetClient.telefone || '').trim() && clienteTelefone) {
+          targetClient.telefone = clienteTelefone;
+          changedClient = true;
+        }
+        if (changedClient) {
+          targetClient.atualizado_em = nowIso;
+          clientsSheet
+            .getRange(clientIdx + 2, 1, 1, SHEET_SCHEMAS.Clientes.headers.length)
+            .setValues([objectToRow_(targetClient, SHEET_SCHEMAS.Clientes.headers)]);
+        }
+      }
+    }
+
+    ensureSheetHeaders_(salesSheet, SHEET_SCHEMAS.Vendas.headers);
+    ensureSheetHeaders_(installmentsSheet, SHEET_SCHEMAS.FiadoParcelas.headers);
 
     const saleObj = {
       id: saleId,
@@ -628,6 +753,9 @@ function handleRecordSale_(ss, payload) {
       observacao: String(sale.observacao || '').trim(),
       origem: String(sale.origem || (payload.photoBase64 ? 'foto_ia' : 'manual')).trim(),
       foto_url: fotoUrl,
+      cidade: cidade,
+      cliente_id: resolvedClientId,
+      cidade_id: cidadeId,
     };
 
     const installmentRows = [];
@@ -648,6 +776,9 @@ function handleRecordSale_(ss, payload) {
             valor_pago: valPaid,
             data_pagamento: valPaid > 0 ? normalizeDateString_(inst.data_pagamento || saleDate) : '',
             status: resolveInstallmentStatus_(valPrev, valPaid),
+            cidade: cidade,
+            cliente_id: resolvedClientId,
+            cidade_id: cidadeId,
           });
         });
       } else if (remainingToFinance > 0) {
@@ -662,6 +793,9 @@ function handleRecordSale_(ss, payload) {
           valor_pago: 0,
           data_pagamento: '',
           status: 'pendente',
+          cidade: cidade,
+          cliente_id: resolvedClientId,
+          cidade_id: cidadeId,
         });
       }
     }
@@ -768,6 +902,226 @@ function handlePayInstallment_(ss, payload) {
   });
 }
 
+function handleSaveClient_(ss, payload) {
+  const input = payload.client || payload;
+  const nome = String(input && input.nome ? input.nome : '').trim();
+  if (!nome) {
+    return { ok: false, error: 'Nome do cliente é obrigatório.' };
+  }
+
+  const syncHistoryMode = String(payload.syncHistoryMode || 'none').trim();
+  const previousName = String(payload.previousName || '').trim();
+
+  return withScriptLock_(function () {
+    const clientsSheet = getOrCreateSheetWithSchema_(ss, 'Clientes', SHEET_SCHEMAS.Clientes);
+    const schema = SHEET_SCHEMAS.Clientes;
+    const rows = readSheetObjects_(clientsSheet, schema);
+
+    const nowIso = new Date().toISOString();
+    const inputId = String(input.id || '').trim();
+    const matchName = (previousName || nome).toLowerCase();
+
+    let existingIndex = -1;
+    if (inputId) {
+      existingIndex = rows.findIndex(function (r) {
+        return r.id === inputId;
+      });
+    }
+    if (existingIndex < 0) {
+      existingIndex = rows.findIndex(function (r) {
+        return String(r.nome || '').trim().toLowerCase() === matchName;
+      });
+    }
+
+    const existing = existingIndex >= 0 ? rows[existingIndex] : {};
+    const resolvedId = inputId || existing.id || generateId_('cli');
+    const resolvedCidade = String(
+      input.cidade !== undefined ? input.cidade : existing.cidade || ''
+    ).trim();
+    let resolvedCidadeId = String(
+      input.cidade_id !== undefined ? input.cidade_id : existing.cidade_id || ''
+    ).trim();
+    if (!resolvedCidadeId && resolvedCidade) {
+      const citiesSheet = getOptionalSheet_(ss, 'Cidades');
+      const citiesList =
+        citiesSheet && citiesSheet.getLastRow() >= 2
+          ? readSheetObjects_(citiesSheet, SHEET_SCHEMAS.Cidades)
+          : DEFAULT_CITIES;
+      const foundCity = citiesList.find(function (c) {
+        return String(c.nome || '').trim().toLowerCase() === resolvedCidade.toLowerCase();
+      });
+      if (foundCity) resolvedCidadeId = foundCity.id;
+    }
+    const resolvedTelefone = String(
+      input.telefone !== undefined ? input.telefone : existing.telefone || ''
+    ).trim();
+
+    const duplicate = rows.find(function (r) {
+      if (r.id === resolvedId) return false;
+      const sameName = String(r.nome || '').trim().toLowerCase() === nome.toLowerCase();
+      if (!sameName) return false;
+      const rCityId = String(r.cidade_id || '').trim();
+      const rCityName = String(r.cidade || '').trim().toLowerCase();
+      if (resolvedCidadeId && rCityId) return resolvedCidadeId === rCityId;
+      return resolvedCidade.toLowerCase() === rCityName;
+    });
+    if (duplicate) {
+      return {
+        ok: false,
+        error: 'Já existe um cliente cadastrado com esse nome nesta cidade.',
+      };
+    }
+
+    const clientObj = {
+      id: resolvedId,
+      nome: nome,
+      telefone: resolvedTelefone,
+      cidade: resolvedCidade,
+      observacao: String(
+        input.observacao !== undefined ? input.observacao : existing.observacao || ''
+      ).trim(),
+      atualizado_em: nowIso,
+      cidade_id: resolvedCidadeId,
+    };
+
+    const rowValues = objectToRow_(clientObj, schema.headers);
+    if (existingIndex >= 0) {
+      clientsSheet.getRange(existingIndex + 2, 1, 1, schema.headers.length).setValues([rowValues]);
+    } else {
+      clientsSheet.appendRow(rowValues);
+    }
+
+    if (syncHistoryMode === 'missing_only' || syncHistoryMode === 'all') {
+      const targetNames = {};
+      targetNames[nome.toLowerCase()] = true;
+      if (previousName) targetNames[previousName.toLowerCase()] = true;
+
+      function matchesClientRecord_(rec) {
+        const recClientId = String(rec.cliente_id || '').trim();
+        if (recClientId) return recClientId === resolvedId;
+        const key = String(rec.cliente_nome || '').trim().toLowerCase();
+        return Boolean(targetNames[key]);
+      }
+
+      const salesSheet = getRequiredSheet_(ss, 'Vendas');
+      ensureSheetHeaders_(salesSheet, SHEET_SCHEMAS.Vendas.headers);
+      const sales = readSheetObjects_(salesSheet, SHEET_SCHEMAS.Vendas);
+      let salesChanged = false;
+
+      sales.forEach(function (sale) {
+        if (!matchesClientRecord_(sale)) return;
+        const currentCity = String(sale.cidade || '').trim();
+        const currentCityId = String(sale.cidade_id || '').trim();
+        if (syncHistoryMode === 'all') {
+          if (
+            currentCity !== resolvedCidade ||
+            currentCityId !== resolvedCidadeId ||
+            sale.cliente_id !== resolvedId ||
+            sale.cliente_nome !== nome ||
+            (resolvedTelefone && sale.cliente_telefone !== resolvedTelefone)
+          ) {
+            sale.cliente_id = resolvedId;
+            sale.cidade_id = resolvedCidadeId;
+            sale.cidade = resolvedCidade;
+            sale.cliente_nome = nome;
+            if (resolvedTelefone) sale.cliente_telefone = resolvedTelefone;
+            salesChanged = true;
+          }
+        } else if (syncHistoryMode === 'missing_only' && !currentCity && !currentCityId && resolvedCidade) {
+          sale.cliente_id = sale.cliente_id || resolvedId;
+          sale.cidade_id = resolvedCidadeId;
+          sale.cidade = resolvedCidade;
+          salesChanged = true;
+        }
+      });
+
+      if (salesChanged) {
+        rewriteSheetRows_(salesSheet, SHEET_SCHEMAS.Vendas.headers, sales);
+      }
+
+      const instSheet = getRequiredSheet_(ss, 'FiadoParcelas');
+      ensureSheetHeaders_(instSheet, SHEET_SCHEMAS.FiadoParcelas.headers);
+      const installments = readSheetObjects_(instSheet, SHEET_SCHEMAS.FiadoParcelas);
+      let instChanged = false;
+
+      installments.forEach(function (inst) {
+        if (!matchesClientRecord_(inst)) return;
+        const currentCity = String(inst.cidade || '').trim();
+        const currentCityId = String(inst.cidade_id || '').trim();
+        if (syncHistoryMode === 'all') {
+          if (
+            currentCity !== resolvedCidade ||
+            currentCityId !== resolvedCidadeId ||
+            inst.cliente_id !== resolvedId ||
+            inst.cliente_nome !== nome ||
+            (resolvedTelefone && inst.cliente_telefone !== resolvedTelefone)
+          ) {
+            inst.cliente_id = resolvedId;
+            inst.cidade_id = resolvedCidadeId;
+            inst.cidade = resolvedCidade;
+            inst.cliente_nome = nome;
+            if (resolvedTelefone) inst.cliente_telefone = resolvedTelefone;
+            instChanged = true;
+          }
+        } else if (syncHistoryMode === 'missing_only' && !currentCity && !currentCityId && resolvedCidade) {
+          inst.cliente_id = inst.cliente_id || resolvedId;
+          inst.cidade_id = resolvedCidadeId;
+          inst.cidade = resolvedCidade;
+          instChanged = true;
+        }
+      });
+
+      if (instChanged) {
+        rewriteSheetRows_(instSheet, SHEET_SCHEMAS.FiadoParcelas.headers, installments);
+      }
+    }
+
+    return {
+      ok: true,
+      client: clientObj,
+      data: readAllData_(ss),
+    };
+  });
+}
+
+function handleSaveCities_(ss, payload) {
+  const inputCities = Array.isArray(payload.cities) ? payload.cities : [];
+  if (inputCities.length === 0) {
+    return { ok: false, error: 'Informe ao menos uma cidade.' };
+  }
+
+  return withScriptLock_(function () {
+    const citiesSheet = getOrCreateSheetWithSchema_(ss, 'Cidades', SHEET_SCHEMAS.Cidades);
+    const seen = {};
+    const sanitized = [];
+
+    inputCities.forEach(function (c) {
+      const nome = String(c && c.nome ? c.nome : '').trim();
+      if (!nome) return;
+      const key = nome.toLowerCase();
+      if (seen[key]) return;
+      seen[key] = true;
+      sanitized.push({
+        id: String(c.id || '').trim() || generateId_('cid'),
+        nome: nome,
+        cor: String(c.cor || 'slate').trim() || 'slate',
+        ativa: c.ativa !== undefined ? toBoolean_(c.ativa) : true,
+      });
+    });
+
+    if (sanitized.length === 0) {
+      return { ok: false, error: 'Nenhuma cidade válida informada.' };
+    }
+
+    rewriteSheetRows_(citiesSheet, SHEET_SCHEMAS.Cidades.headers, sanitized);
+
+    return {
+      ok: true,
+      data: readAllData_(ss),
+    };
+  });
+}
+
 function handleExtractFromImage_(ss, payload, props) {
   const apiKey = String(props.getProperty('GEMINI_API_KEY') || '').trim();
   if (!apiKey) {
@@ -792,6 +1146,15 @@ function handleExtractFromImage_(ss, payload, props) {
 
   const products = readSheetObjects_(getRequiredSheet_(ss, 'Produtos'), SHEET_SCHEMAS.Produtos);
   const baskets = readSheetObjects_(getRequiredSheet_(ss, 'Cestas'), SHEET_SCHEMAS.Cestas);
+  const citiesSheet = getOptionalSheet_(ss, 'Cidades');
+  const cities =
+    citiesSheet && citiesSheet.getLastRow() >= 2
+      ? readSheetObjects_(citiesSheet, SHEET_SCHEMAS.Cidades).filter(function (c) {
+          return c.ativa;
+        })
+      : DEFAULT_CITIES;
+  const clientsSheet = getOptionalSheet_(ss, 'Clientes');
+  const clients = clientsSheet ? readSheetObjects_(clientsSheet, SHEET_SCHEMAS.Clientes) : [];
 
   const catalogSummary = {
     produtos: products.map(function (p) {
@@ -810,6 +1173,12 @@ function handleExtractFromImage_(ss, payload, props) {
         preco_venda: b.preco_venda,
       };
     }),
+    cidades: cities.map(function (c) {
+      return c.nome;
+    }),
+    clientes: clients.slice(0, 60).map(function (cl) {
+      return { nome: cl.nome, cidade: cl.cidade };
+    }),
   };
 
   const hintMode = payload.modeHint ? 'Dica de contexto do usuário: ' + String(payload.modeHint) + '\n' : '';
@@ -817,7 +1186,7 @@ function handleExtractFromImage_(ss, payload, props) {
     'Você é um assistente especialista em leitura de notas fiscais, recibos, cupons e anotações manuscritas de compras e vendas de cestas básicas no Brasil.\n' +
     hintMode +
     'Analise a imagem enviada e extraia os dados estruturados em JSON estrito.\n' +
-    'Catálogo atual da empresa (use para fazer o match mais provável em matchedType/matchedId):\n' +
+    'Catálogo atual da empresa (use para fazer o match mais provável em matchedType/matchedId e identificar cidade/cliente quando visíveis):\n' +
     JSON.stringify(catalogSummary) +
     '\n\nRetorne APENAS um objeto JSON com exatamente esta estrutura:\n' +
     '{\n' +
@@ -825,6 +1194,7 @@ function handleExtractFromImage_(ss, payload, props) {
     '  "date": "YYYY-MM-DD",\n' +
     '  "partyName": "Nome do fornecedor (se compra) ou cliente (se venda)",\n' +
     '  "partyPhone": "Telefone se visível ou string vazia",\n' +
+    '  "city": "Nome exato de uma cidade da lista em cidades (se venda e identificável na nota/cliente) ou string vazia",\n' +
     '  "paymentMethod": "dinheiro" | "pix" | "cartao" | "fiado",\n' +
     '  "totalAmount": 0,\n' +
     '  "paidAmount": 0,\n' +
@@ -907,6 +1277,7 @@ function handleExtractFromImage_(ss, payload, props) {
       date: normalizeDateString_(parsed.date || new Date().toISOString().slice(0, 10)),
       partyName: String(parsed.partyName || '').trim(),
       partyPhone: String(parsed.partyPhone || '').trim(),
+      city: String(parsed.city || '').trim(),
       paymentMethod: String(parsed.paymentMethod || 'dinheiro').toLowerCase(),
       totalAmount: round2_(toNumber_(parsed.totalAmount, 0)),
       paidAmount: round2_(toNumber_(parsed.paidAmount, 0)),
@@ -986,6 +1357,15 @@ function getOrCreateSubfolder_(parentFolder, name) {
  * ============================================================================ */
 
 function readAllData_(ss) {
+  const citiesSheet = getOptionalSheet_(ss, 'Cidades');
+  const clientsSheet = getOptionalSheet_(ss, 'Clientes');
+  const cities =
+    citiesSheet && citiesSheet.getLastRow() >= 2
+      ? readSheetObjects_(citiesSheet, SHEET_SCHEMAS.Cidades)
+      : DEFAULT_CITIES.map(function (c) {
+          return { id: c.id, nome: c.nome, cor: c.cor, ativa: c.ativa };
+        });
+
   return {
     products: readSheetObjects_(getRequiredSheet_(ss, 'Produtos'), SHEET_SCHEMAS.Produtos),
     baskets: readSheetObjects_(getRequiredSheet_(ss, 'Cestas'), SHEET_SCHEMAS.Cestas),
@@ -995,7 +1375,38 @@ function readAllData_(ss) {
     sales: readSheetObjects_(getRequiredSheet_(ss, 'Vendas'), SHEET_SCHEMAS.Vendas),
     saleItems: readSheetObjects_(getRequiredSheet_(ss, 'VendaItens'), SHEET_SCHEMAS.VendaItens),
     installments: readSheetObjects_(getRequiredSheet_(ss, 'FiadoParcelas'), SHEET_SCHEMAS.FiadoParcelas),
+    clients: clientsSheet ? readSheetObjects_(clientsSheet, SHEET_SCHEMAS.Clientes) : [],
+    cities: cities,
   };
+}
+
+function getOptionalSheet_(ss, name) {
+  return ss.getSheetByName(name) || null;
+}
+
+function ensureSheetHeaders_(sheet, headers) {
+  const headerRange = sheet.getRange(1, 1, 1, headers.length);
+  const currentHeaders = headerRange.getValues()[0];
+  const needsHeaders = headers.some(function (h, idx) {
+    return String(currentHeaders[idx] || '').trim() !== h;
+  });
+  if (needsHeaders) {
+    headerRange.setValues([headers]);
+    headerRange
+      .setBackground(HEADER_BG_COLOR)
+      .setFontColor(HEADER_TEXT_COLOR)
+      .setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+}
+
+function getOrCreateSheetWithSchema_(ss, name, schema) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+  }
+  ensureSheetHeaders_(sheet, schema.headers);
+  return sheet;
 }
 
 function getRequiredSheet_(ss, name) {
@@ -1013,7 +1424,8 @@ function readSheetObjects_(sheet, schema) {
   }
 
   const numCols = schema.headers.length;
-  const values = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
+  const maxCols = Math.min(numCols, Math.max(1, sheet.getLastColumn()));
+  const values = sheet.getRange(2, 1, lastRow - 1, maxCols).getValues();
   const numericSet = {};
   schema.numericFields.forEach(function (f) {
     numericSet[f] = true;
@@ -1034,7 +1446,7 @@ function readSheetObjects_(sheet, schema) {
     const obj = {};
     for (var c = 0; c < numCols; c++) {
       const key = schema.headers[c];
-      const rawVal = row[c];
+      const rawVal = c < row.length ? row[c] : '';
 
       if (numericSet[key]) {
         obj[key] = toNumber_(rawVal, 0);

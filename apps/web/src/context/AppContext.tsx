@@ -1,9 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type {
   AppSettings,
   AppSnapshot,
   Basket,
   BasketItem,
+  CityConfig,
+  ClientRecord,
+  ClientSyncHistoryMode,
   NavTab,
   NewPurchaseInput,
   NewSaleInput,
@@ -16,6 +19,8 @@ import {
   loadDemoSnapshot,
   loadSettings,
   persistBasket,
+  persistCities,
+  persistClient,
   persistInstallmentPayment,
   persistProduct,
   persistPurchase,
@@ -24,12 +29,16 @@ import {
   runImageExtraction,
   saveSettings,
 } from '../services/storageService';
+import { findCityById } from '../lib/cities';
 
 interface AppContextValue {
   settings: AppSettings;
   snapshot: AppSnapshot;
   activeTab: NavTab;
   setActiveTab: (tab: NavTab) => void;
+  activeCity: string; // 'all' ou city.id único
+  activeCityConfig: CityConfig | null;
+  setActiveCity: (cityId: string) => void;
   isLoading: boolean;
   isSaving: boolean;
   errorMessage: string | null;
@@ -42,6 +51,12 @@ interface AppContextValue {
   refreshData: () => Promise<void>;
   saveProduct: (product: Product) => Promise<void>;
   saveBasket: (basket: Basket, items: BasketItem[]) => Promise<void>;
+  saveClient: (
+    client: ClientRecord,
+    syncHistoryMode?: ClientSyncHistoryMode,
+    previousName?: string
+  ) => Promise<void>;
+  saveCities: (cities: CityConfig[]) => Promise<void>;
   recordPurchase: (input: NewPurchaseInput) => Promise<void>;
   recordSale: (input: NewSaleInput) => Promise<void>;
   payInstallment: (
@@ -63,6 +78,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [snapshot, setSnapshot] = useState<AppSnapshot>(() => loadDemoSnapshot());
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [activeCity, setActiveCity] = useState<string>('all');
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -81,6 +97,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (settings.darkMode) root.classList.add('dark');
     else root.classList.remove('dark');
   }, [settings.darkMode]);
+
+  const activeCityConfig = useMemo(
+    () => (activeCity === 'all' ? null : findCityById(activeCity, snapshot.cities) ?? null),
+    [activeCity, snapshot.cities]
+  );
+
+  useEffect(() => {
+    if (activeCity === 'all') return;
+    const stillActive = snapshot.cities.some(
+      (c) => c.ativa && c.id === activeCity
+    );
+    if (!stillActive) {
+      setActiveCity('all');
+    }
+  }, [activeCity, snapshot.cities]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -195,6 +226,52 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [settings, snapshot, showToast]
   );
 
+  const saveClient = useCallback(
+    async (
+      client: ClientRecord,
+      syncHistoryMode: ClientSyncHistoryMode = 'none',
+      previousName?: string
+    ) => {
+      setIsSaving(true);
+      setErrorMessage(null);
+      try {
+        const next = await persistClient(
+          settings,
+          snapshot,
+          client,
+          syncHistoryMode,
+          previousName
+        );
+        setSnapshot(next);
+        showToast('Cliente salvo com sucesso.');
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Erro ao salvar cliente.');
+        throw err;
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [settings, snapshot, showToast]
+  );
+
+  const saveCities = useCallback(
+    async (cities: CityConfig[]) => {
+      setIsSaving(true);
+      setErrorMessage(null);
+      try {
+        const next = await persistCities(settings, snapshot, cities);
+        setSnapshot(next);
+        showToast('Cidades atualizadas com sucesso.');
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Erro ao salvar cidades.');
+        throw err;
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [settings, snapshot, showToast]
+  );
+
   const recordPurchase = useCallback(
     async (input: NewPurchaseInput) => {
       setIsSaving(true);
@@ -276,6 +353,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         snapshot,
         activeTab,
         setActiveTab,
+        activeCity,
+        activeCityConfig,
+        setActiveCity,
         isLoading,
         isSaving,
         errorMessage,
@@ -288,6 +368,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         refreshData,
         saveProduct,
         saveBasket,
+        saveClient,
+        saveCities,
         recordPurchase,
         recordSale,
         payInstallment,

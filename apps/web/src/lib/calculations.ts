@@ -1,5 +1,8 @@
 import type {
   BasketItem,
+  CityColor,
+  CityConfig,
+  ClientRecord,
   CreditInstallment,
   InstallmentStatus,
   Product,
@@ -8,6 +11,13 @@ import type {
   Sale,
   SaleItem,
 } from '../types';
+import {
+  findCityById,
+  getCityColor,
+  resolveCityId,
+  resolveCityName,
+  resolveInstallmentCityId,
+} from './cities';
 import { formatCurrency, formatDateBR } from './formatters';
 
 export function roundMoney(value: number): number {
@@ -506,8 +516,14 @@ export interface ClientTopItem {
 }
 
 export interface ClientSummary {
+  key: string;
+  id?: string;
   name: string;
   phone: string;
+  cidadeId: string;
+  cidade: string;
+  observacao: string;
+  untaggedSalesCount: number;
   totalSpent: number;
   totalProfit: number;
   salesCount: number;
@@ -523,34 +539,129 @@ export function computeClientSummaries(
   sales: Sale[],
   saleItems: SaleItem[],
   installments: CreditInstallment[],
-  todayISO: string
+  todayISO: string,
+  clients: ClientRecord[] = [],
+  cities: CityConfig[] = []
 ): ClientSummary[] {
-  const byClient = new Map<
-    string,
-    {
-      name: string;
-      phone: string;
-      totalSpent: number;
-      totalProfit: number;
-      salesCount: number;
-      openCredit: number;
-      overdueCredit: number;
-      lastPurchaseDate: string;
-      itemsMap: Map<string, ClientTopItem>;
-      sales: Sale[];
-    }
-  >();
+  interface ClientAccumulator {
+    key: string;
+    id?: string;
+    name: string;
+    phone: string;
+    cidadeId: string;
+    cidade: string;
+    observacao: string;
+    untaggedSalesCount: number;
+    latestSaleDateForCity: string;
+    latestSaleCityId: string;
+    latestSaleCity: string;
+    totalSpent: number;
+    totalProfit: number;
+    salesCount: number;
+    openCredit: number;
+    overdueCredit: number;
+    lastPurchaseDate: string;
+    itemsMap: Map<string, ClientTopItem>;
+    sales: Sale[];
+  }
 
-  const saleToClient = new Map<string, string>();
+  const byKey = new Map<string, ClientAccumulator>();
+  const keyByNameAndCityId = new Map<string, string>();
+  const keysByName = new Map<string, string[]>();
+
+  function indexNameKey(name: string, cityId: string, entryKey: string) {
+    const cleanName = name.trim().toLowerCase();
+    if (!cleanName) return;
+    if (cityId) {
+      keyByNameAndCityId.set(`${cleanName}::${cityId}`, entryKey);
+    }
+    const list = keysByName.get(cleanName) ?? [];
+    if (!list.includes(entryKey)) {
+      list.push(entryKey);
+      keysByName.set(cleanName, list);
+    }
+  }
+
+  for (const client of clients) {
+    const displayName = client.nome.trim();
+    if (!displayName) continue;
+    const resolvedCityId = resolveCityId(client.cidadeId, client.cidade, cities);
+    const resolvedCityName = resolveCityName(
+      resolvedCityId,
+      client.cidade,
+      cities
+    );
+    const entryKey = `id:${client.id}`;
+    byKey.set(entryKey, {
+      key: entryKey,
+      id: client.id,
+      name: displayName,
+      phone: client.telefone || '',
+      cidadeId: resolvedCityId,
+      cidade: resolvedCityName,
+      observacao: client.observacao || '',
+      untaggedSalesCount: 0,
+      latestSaleDateForCity: '',
+      latestSaleCityId: '',
+      latestSaleCity: '',
+      totalSpent: 0,
+      totalProfit: 0,
+      salesCount: 0,
+      openCredit: 0,
+      overdueCredit: 0,
+      lastPurchaseDate: '',
+      itemsMap: new Map(),
+      sales: [] as Sale[],
+    });
+    indexNameKey(displayName, resolvedCityId, entryKey);
+  }
+
+  const saleToClientKey = new Map<string, string>();
 
   for (const sale of sales) {
     const displayName = sale.clienteNome.trim() || 'Consumidor Final';
-    const key = displayName.toLowerCase();
-    saleToClient.set(sale.id, key);
+    const normName = displayName.toLowerCase();
+    const saleCityId = resolveCityId(sale.cidadeId, sale.cidade, cities);
+    const saleCityName = resolveCityName(saleCityId, sale.cidade, cities);
 
-    const existing = byClient.get(key) ?? {
+    let targetKey: string | undefined;
+    if (sale.clienteId && sale.clienteId.trim()) {
+      targetKey = `id:${sale.clienteId.trim()}`;
+    } else if (saleCityId) {
+      targetKey = keyByNameAndCityId.get(`${normName}::${saleCityId}`);
+    }
+
+    if (!targetKey) {
+      const candidates = keysByName.get(normName) ?? [];
+      if (candidates.length === 1) {
+        const onlyCandidate = byKey.get(candidates[0]);
+        if (
+          onlyCandidate &&
+          (!saleCityId || !onlyCandidate.cidadeId || onlyCandidate.cidadeId === saleCityId)
+        ) {
+          targetKey = candidates[0];
+        }
+      }
+    }
+
+    if (!targetKey) {
+      targetKey = `legacy:${normName}::${saleCityId || 'none'}`;
+    }
+
+    saleToClientKey.set(sale.id, targetKey);
+
+    const existing = byKey.get(targetKey) ?? {
+      key: targetKey,
+      id: sale.clienteId?.trim() || undefined,
       name: displayName,
       phone: sale.clienteTelefone || '',
+      cidadeId: '',
+      cidade: '',
+      observacao: '',
+      untaggedSalesCount: 0,
+      latestSaleDateForCity: '',
+      latestSaleCityId: '',
+      latestSaleCity: '',
       totalSpent: 0,
       totalProfit: 0,
       salesCount: 0,
@@ -564,21 +675,30 @@ export function computeClientSummaries(
     if (!existing.phone && sale.clienteTelefone) {
       existing.phone = sale.clienteTelefone;
     }
-    if (sale.data > existing.lastPurchaseDate) {
+    if (!existing.lastPurchaseDate || sale.data > existing.lastPurchaseDate) {
       existing.lastPurchaseDate = sale.data;
     }
+    if (!saleCityId) {
+      existing.untaggedSalesCount += 1;
+    } else if (!existing.latestSaleDateForCity || sale.data >= existing.latestSaleDateForCity) {
+      existing.latestSaleDateForCity = sale.data;
+      existing.latestSaleCityId = saleCityId;
+      existing.latestSaleCity = saleCityName;
+    }
+
     existing.totalSpent = roundMoney(existing.totalSpent + sale.valorTotal);
     existing.totalProfit = roundMoney(existing.totalProfit + sale.lucroTotal);
     existing.salesCount += 1;
     existing.sales.push(sale);
 
-    byClient.set(key, existing);
+    byKey.set(targetKey, existing);
+    indexNameKey(displayName, saleCityId, targetKey);
   }
 
   for (const item of saleItems) {
-    const clientKey = saleToClient.get(item.vendaId);
+    const clientKey = saleToClientKey.get(item.vendaId);
     if (!clientKey) continue;
-    const entry = byClient.get(clientKey);
+    const entry = byKey.get(clientKey);
     if (!entry) continue;
     const itemKey = `${item.tipo}:${item.itemId}`;
     const prev = entry.itemsMap.get(itemKey) ?? {
@@ -594,8 +714,23 @@ export function computeClientSummaries(
   }
 
   for (const inst of installments) {
-    const key = (inst.clienteNome.trim() || 'Consumidor Final').toLowerCase();
-    const entry = byClient.get(key);
+    let targetKey: string | undefined;
+    if (inst.clienteId && inst.clienteId.trim()) {
+      const idKey = `id:${inst.clienteId.trim()}`;
+      if (byKey.has(idKey)) targetKey = idKey;
+    }
+    if (!targetKey) {
+      targetKey = saleToClientKey.get(inst.vendaId);
+    }
+    if (!targetKey) {
+      const normName = (inst.clienteNome.trim() || 'Consumidor Final').toLowerCase();
+      const instCityId = resolveCityId(inst.cidadeId, inst.cidade, cities);
+      targetKey =
+        (instCityId ? keyByNameAndCityId.get(`${normName}::${instCityId}`) : undefined) ??
+        keysByName.get(normName)?.[0];
+    }
+
+    const entry = targetKey ? byKey.get(targetKey) : undefined;
     if (!entry) continue;
     const pending = roundMoney(Math.max(0, inst.valorPrevisto - inst.valorPago));
     if (pending <= 0.01) continue;
@@ -605,24 +740,37 @@ export function computeClientSummaries(
     }
   }
 
-  return Array.from(byClient.values())
-    .map((entry) => ({
-      name: entry.name,
-      phone: entry.phone,
-      totalSpent: entry.totalSpent,
-      totalProfit: entry.totalProfit,
-      salesCount: entry.salesCount,
-      avgTicket:
-        entry.salesCount > 0 ? roundMoney(entry.totalSpent / entry.salesCount) : 0,
-      openCredit: entry.openCredit,
-      overdueCredit: entry.overdueCredit,
-      lastPurchaseDate: entry.lastPurchaseDate,
-      topItems: Array.from(entry.itemsMap.values()).sort(
-        (a, b) => b.quantidade - a.quantidade || b.subtotal - a.subtotal
-      ),
-      sales: entry.sales.slice().sort((a, b) => b.data.localeCompare(a.data)),
-    }))
-    .sort((a, b) => b.totalSpent - a.totalSpent);
+  return Array.from(byKey.values())
+    .map((entry) => {
+      const finalCityId = entry.cidadeId || entry.latestSaleCityId;
+      const finalCityName =
+        resolveCityName(finalCityId, entry.cidade || entry.latestSaleCity, cities) ||
+        entry.cidade ||
+        entry.latestSaleCity;
+      return {
+        key: entry.key,
+        id: entry.id,
+        name: entry.name,
+        phone: entry.phone,
+        cidadeId: finalCityId,
+        cidade: finalCityName,
+        observacao: entry.observacao,
+        untaggedSalesCount: entry.untaggedSalesCount,
+        totalSpent: entry.totalSpent,
+        totalProfit: entry.totalProfit,
+        salesCount: entry.salesCount,
+        avgTicket:
+          entry.salesCount > 0 ? roundMoney(entry.totalSpent / entry.salesCount) : 0,
+        openCredit: entry.openCredit,
+        overdueCredit: entry.overdueCredit,
+        lastPurchaseDate: entry.lastPurchaseDate,
+        topItems: Array.from(entry.itemsMap.values()).sort(
+          (a, b) => b.quantidade - a.quantidade || b.subtotal - a.subtotal
+        ),
+        sales: entry.sales.slice().sort((a, b) => b.data.localeCompare(a.data)),
+      };
+    })
+    .sort((a, b) => b.totalSpent - a.totalSpent || a.name.localeCompare(b.name));
 }
 
 export interface SupplierTopItem {
@@ -855,5 +1003,137 @@ export function buildPresetInstallmentSchedule(
     });
   }
   return items;
+}
+
+export interface CityMetricsRow {
+  cityId: string; // ID único da cidade ou '__untagged__'
+  city: string; // Nome da cidade ou '' para Sem cidade
+  label: string;
+  color: CityColor;
+  isUntagged: boolean;
+  faturamento: number;
+  lucro: number;
+  margem: number;
+  vendas: number;
+  ticketMedio: number;
+  aReceber: number;
+  atrasado: number;
+  sharePercent: number;
+}
+
+export function computeCityBreakdown(
+  sales: Sale[],
+  installments: CreditInstallment[],
+  cities: CityConfig[],
+  periodStartISO: string | null,
+  todayISO: string
+): CityMetricsRow[] {
+  const filteredSales = periodStartISO
+    ? sales.filter((s) => s.data >= periodStartISO)
+    : sales;
+
+  const saleById = new Map(sales.map((s) => [s.id, s]));
+
+  const buckets = new Map<
+    string,
+    {
+      cityId: string;
+      city: string;
+      label: string;
+      color: CityColor;
+      isUntagged: boolean;
+      faturamento: number;
+      lucro: number;
+      vendas: number;
+      aReceber: number;
+      atrasado: number;
+    }
+  >();
+
+  for (const cfg of cities) {
+    if (!cfg.ativa) continue;
+    if (!cfg.id) continue;
+    buckets.set(cfg.id, {
+      cityId: cfg.id,
+      city: cfg.nome,
+      label: cfg.nome,
+      color: cfg.cor,
+      isUntagged: false,
+      faturamento: 0,
+      lucro: 0,
+      vendas: 0,
+      aReceber: 0,
+      atrasado: 0,
+    });
+  }
+
+  function ensureBucket(resolvedId: string, rawCityName: string) {
+    const key = resolvedId || '__untagged__';
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      const cfg = resolvedId ? findCityById(resolvedId, cities) : undefined;
+      const cityName = cfg?.nome || rawCityName.trim();
+      bucket = {
+        cityId: key,
+        city: cityName,
+        label: cityName || 'Sem cidade',
+        color: cfg?.cor ?? (cityName ? getCityColor(cityName, cities) : 'slate'),
+        isUntagged: !resolvedId,
+        faturamento: 0,
+        lucro: 0,
+        vendas: 0,
+        aReceber: 0,
+        atrasado: 0,
+      };
+      buckets.set(key, bucket);
+    }
+    return bucket;
+  }
+
+  let grandTotalRevenue = 0;
+  for (const sale of filteredSales) {
+    const cityId = resolveCityId(sale.cidadeId, sale.cidade, cities);
+    const bucket = ensureBucket(cityId, sale.cidade);
+    bucket.faturamento = roundMoney(bucket.faturamento + sale.valorTotal);
+    bucket.lucro = roundMoney(bucket.lucro + sale.lucroTotal);
+    bucket.vendas += 1;
+    grandTotalRevenue = roundMoney(grandTotalRevenue + sale.valorTotal);
+  }
+
+  for (const inst of installments) {
+    const pending = roundMoney(Math.max(0, inst.valorPrevisto - inst.valorPago));
+    if (pending <= 0.01) continue;
+    const cityId = resolveInstallmentCityId(inst, saleById, cities);
+    const bucket = ensureBucket(cityId, inst.cidade);
+    bucket.aReceber = roundMoney(bucket.aReceber + pending);
+    if (computeInstallmentStatus(inst, todayISO) === 'Atrasado') {
+      bucket.atrasado = roundMoney(bucket.atrasado + pending);
+    }
+  }
+
+  return Array.from(buckets.values())
+    .filter((b) => !b.isUntagged || b.vendas > 0 || b.aReceber > 0)
+    .map((b) => ({
+      cityId: b.cityId,
+      city: b.city,
+      label: b.label,
+      color: b.color,
+      isUntagged: b.isUntagged,
+      faturamento: b.faturamento,
+      lucro: b.lucro,
+      margem: b.faturamento > 0 ? roundMoney((b.lucro / b.faturamento) * 100) : 0,
+      vendas: b.vendas,
+      ticketMedio: b.vendas > 0 ? roundMoney(b.faturamento / b.vendas) : 0,
+      aReceber: b.aReceber,
+      atrasado: b.atrasado,
+      sharePercent:
+        grandTotalRevenue > 0
+          ? roundMoney((b.faturamento / grandTotalRevenue) * 100)
+          : 0,
+    }))
+    .sort((a, b) => {
+      if (a.isUntagged !== b.isUntagged) return a.isUntagged ? 1 : -1;
+      return b.faturamento - a.faturamento || b.aReceber - a.aReceber;
+    });
 }
 

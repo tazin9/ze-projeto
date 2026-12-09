@@ -23,6 +23,7 @@ import {
   buildWhatsAppReminderUrl,
   calculateBasketCost,
   calculateBuildableBaskets,
+  computeCityBreakdown,
   computeDashboardMetrics,
   computeInstallmentStatus,
   computeProductProfitRanking,
@@ -30,6 +31,13 @@ import {
   roundMoney,
   type ProductProfitRow,
 } from '../lib/calculations';
+import {
+  CITY_COLOR_META,
+  filterInstallmentsByCity,
+  filterSaleItemsBySales,
+  filterSalesByCity,
+  resolveInstallmentCityName,
+} from '../lib/cities';
 import {
   formatCurrency,
   formatDateBR,
@@ -41,6 +49,7 @@ import {
 import type { CreditInstallment, Product } from '../types';
 import { KpiCard } from '../components/ui/KpiCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { CityBadge } from '../components/ui/CityBadge';
 import { DetailModal } from '../components/ui/DetailModal';
 import { PeriodSelector } from '../components/ui/PeriodSelector';
 
@@ -80,7 +89,7 @@ function getPeriodStartISO(period: PeriodFilter): string | null {
 }
 
 export function DashboardPage() {
-  const { snapshot, settings, setActiveTab } = useApp();
+  const { snapshot, settings, setActiveTab, activeCity, activeCityConfig, setActiveCity } = useApp();
   const [period, setPeriod] = useState<PeriodFilter>('180d');
   const [openAccordions, setOpenAccordions] = useState({
     ranking: false,
@@ -91,26 +100,58 @@ export function DashboardPage() {
 
   const todayISO = getTodayISO();
   const periodStartISO = useMemo(() => getPeriodStartISO(period), [period]);
+  const activeCityName = activeCityConfig?.nome ?? activeCity;
+
+  const scopedSales = useMemo(
+    () => filterSalesByCity(snapshot.sales, activeCity, snapshot.cities),
+    [snapshot.sales, activeCity, snapshot.cities]
+  );
+
+  const scopedSaleItems = useMemo(
+    () => filterSaleItemsBySales(snapshot.saleItems, scopedSales),
+    [snapshot.saleItems, scopedSales]
+  );
+
+  const scopedInstallments = useMemo(
+    () => filterInstallmentsByCity(snapshot.installments, snapshot.sales, activeCity, snapshot.cities),
+    [snapshot.installments, snapshot.sales, activeCity, snapshot.cities]
+  );
+
+  const saleById = useMemo(
+    () => new Map(snapshot.sales.map((s) => [s.id, s])),
+    [snapshot.sales]
+  );
 
   const metrics = useMemo(
     () =>
       computeDashboardMetrics(
-        snapshot.sales,
-        snapshot.installments,
+        scopedSales,
+        scopedInstallments,
         snapshot.products,
         periodStartISO,
         todayISO
       ),
-    [snapshot.sales, snapshot.installments, snapshot.products, periodStartISO, todayISO]
+    [scopedSales, scopedInstallments, snapshot.products, periodStartISO, todayISO]
   );
 
+  const cityBreakdown = useMemo(() => {
+    if (activeCity !== 'all') return [];
+    return computeCityBreakdown(
+      snapshot.sales,
+      snapshot.installments,
+      snapshot.cities,
+      periodStartISO,
+      todayISO
+    );
+  }, [activeCity, snapshot.sales, snapshot.installments, snapshot.cities, periodStartISO, todayISO]);
+
   const seasonality = useMemo(() => {
-    const raw = computeSeasonalitySeries(snapshot.sales);
+    const raw = computeSeasonalitySeries(scopedSales);
     return raw.map((point) => ({
       ...point,
       label: formatMonthLabel(point.yearMonth),
     }));
-  }, [snapshot.sales]);
+  }, [scopedSales]);
 
   const peakMonth = useMemo(() => {
     if (seasonality.length === 0) return null;
@@ -122,11 +163,11 @@ export function DashboardPage() {
   const ranking = useMemo(
     () =>
       computeProductProfitRanking(
-        snapshot.saleItems,
-        snapshot.sales,
+        scopedSaleItems,
+        scopedSales,
         periodStartISO
       ).slice(0, 8),
-    [snapshot.saleItems, snapshot.sales, periodStartISO]
+    [scopedSaleItems, scopedSales, periodStartISO]
   );
 
   const lowStockProducts = useMemo(
@@ -138,7 +179,7 @@ export function DashboardPage() {
   );
 
   const urgentInstallments = useMemo(() => {
-    return snapshot.installments
+    return scopedInstallments
       .map((inst) => ({
         ...inst,
         computedStatus: computeInstallmentStatus(inst, todayISO),
@@ -146,7 +187,7 @@ export function DashboardPage() {
       }))
       .filter((inst) => inst.computedStatus !== 'Pago' && inst.remaining > 0.01)
       .sort((a, b) => a.dataPrevista.localeCompare(b.dataPrevista));
-  }, [snapshot.installments, todayISO]);
+  }, [scopedInstallments, todayISO]);
 
   function toggleAccordion(key: keyof typeof openAccordions) {
     setOpenAccordions((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -158,10 +199,14 @@ export function DashboardPage() {
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-50">
-            Visão Geral do Negócio
+            {activeCity === 'all'
+              ? 'Visão Geral do Negócio'
+              : `Visão Geral — ${activeCityName}`}
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Acompanhe vendas, lucro, fiado e reposição de forma limpa.
+            {activeCity === 'all'
+              ? 'Índices globais consolidados de todas as cidades.'
+              : `Indicadores isolados da frente ${activeCityName} (estoque global compartilhado).`}
           </p>
         </div>
 
@@ -266,6 +311,76 @@ export function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Desempenho por Cidade (apenas na visão Global) */}
+      {activeCity === 'all' && cityBreakdown.length > 0 ? (
+        <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
+                Desempenho por Cidade
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Toque em uma cidade para isolar vendas, fiado e clientes daquela frente.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {cityBreakdown.map((row) => {
+              const meta = CITY_COLOR_META[row.color] ?? CITY_COLOR_META.slate;
+              return (
+                <button
+                  key={row.cityId}
+                  type="button"
+                  disabled={row.isUntagged}
+                  onClick={() => {
+                    if (!row.isUntagged) setActiveCity(row.cityId);
+                  }}
+                  className={`rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 text-left transition dark:border-slate-800 dark:bg-slate-950/50 ${
+                    row.isUntagged
+                      ? 'opacity-80 cursor-default'
+                      : 'hover:border-emerald-300 hover:bg-white dark:hover:border-emerald-700 dark:hover:bg-slate-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
+                      <span className={`h-2.5 w-2.5 rounded-full ${meta.dotClass}`} />
+                      {row.label}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                      {formatPercent(row.sharePercent)}
+                    </span>
+                  </div>
+
+                  <p className="mt-2 text-base font-bold tracking-tight text-slate-900 tabular-nums dark:text-slate-50">
+                    {formatCurrency(row.faturamento)}
+                  </p>
+
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                    <div
+                      className={`h-full rounded-full ${meta.dotClass}`}
+                      style={{ width: `${Math.min(100, Math.max(4, row.sharePercent))}%` }}
+                    />
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      Lucro {formatCurrency(row.lucro)}
+                    </span>
+                    <span className="tabular-nums">{row.vendas} venda(s)</span>
+                  </div>
+                  {row.aReceber > 0 ? (
+                    <p className="mt-1 text-[10px] text-amber-700 dark:text-amber-400">
+                      Fiado aberto: {formatCurrency(row.aReceber)}
+                    </p>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* Gráfico de Sazonalidade */}
       <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
@@ -455,9 +570,18 @@ export function DashboardPage() {
                       className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                     >
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          {inst.clienteNome}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                            {inst.clienteNome}
+                          </p>
+                          {activeCity === 'all' ? (
+                            <CityBadge
+                              city={resolveInstallmentCityName(inst, saleById, snapshot.cities)}
+                              cities={snapshot.cities}
+                              compact
+                            />
+                          ) : null}
+                        </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           Parcela {inst.numeroParcela} · Vence em{' '}
                           {formatDateBR(inst.dataPrevista)}

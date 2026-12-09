@@ -10,13 +10,15 @@ import { formatCurrency, formatDateBR, formatNumber, getTodayISO } from '../lib/
 import type { CreditInstallment } from '../types';
 import { KpiCard } from '../components/ui/KpiCard';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { CityBadge } from '../components/ui/CityBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { DetailModal } from '../components/ui/DetailModal';
+import { filterInstallmentsByCity, resolveInstallmentCityName } from '../lib/cities';
 
 type StatusFilter = 'open' | 'Atrasado' | 'Pago' | 'all';
 
 export function CreditPage() {
-  const { snapshot, settings, payInstallment, isSaving } = useApp();
+  const { snapshot, settings, payInstallment, isSaving, activeCity, activeCityConfig } = useApp();
   const [filter, setFilter] = useState<StatusFilter>('open');
   const [search, setSearch] = useState('');
   const [payingTarget, setPayingTarget] = useState<CreditInstallment | null>(null);
@@ -27,16 +29,27 @@ export function CreditPage() {
   >(null);
 
   const todayISO = getTodayISO();
+  const activeCityName = activeCityConfig?.nome ?? activeCity;
+
+  const saleById = useMemo(
+    () => new Map(snapshot.sales.map((s) => [s.id, s])),
+    [snapshot.sales]
+  );
+
+  const scopedInstallments = useMemo(
+    () => filterInstallmentsByCity(snapshot.installments, snapshot.sales, activeCity, snapshot.cities),
+    [snapshot.installments, snapshot.sales, activeCity, snapshot.cities]
+  );
 
   const enriched = useMemo(() => {
-    return snapshot.installments
+    return scopedInstallments
       .map((inst) => {
         const computedStatus = computeInstallmentStatus(inst, todayISO);
         const remaining = roundMoney(Math.max(0, inst.valorPrevisto - inst.valorPago));
         return { ...inst, computedStatus, remaining };
       })
       .sort((a, b) => a.dataPrevista.localeCompare(b.dataPrevista));
-  }, [snapshot.installments, todayISO]);
+  }, [scopedInstallments, todayISO]);
 
   const summary = useMemo(() => {
     let openTotal = 0;
@@ -91,10 +104,14 @@ export function CreditPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-50">
-          Controle de Fiado
+          {activeCity === 'all'
+            ? 'Controle de Fiado'
+            : `Controle de Fiado — ${activeCityName}`}
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Acompanhe parcelas previstas, registre pagamentos parciais e envie lembretes no WhatsApp.
+          {activeCity === 'all'
+            ? 'Acompanhe parcelas previstas de todas as cidades, registre pagamentos e envie lembretes.'
+            : `Parcelas e cobranças isoladas da frente ${activeCityName}.`}
         </p>
       </div>
 
@@ -192,6 +209,13 @@ export function CreditPage() {
                     <h3 className="text-sm font-bold text-slate-900 dark:text-slate-50">
                       {inst.clienteNome}
                     </h3>
+                    {activeCity === 'all' ? (
+                      <CityBadge
+                        city={resolveInstallmentCityName(inst, saleById, snapshot.cities)}
+                        cities={snapshot.cities}
+                        compact
+                      />
+                    ) : null}
                     <StatusBadge label={inst.computedStatus} variant={badgeVariant} />
                     <span className="text-[11px] text-slate-400">
                       Parcela {inst.numeroParcela}

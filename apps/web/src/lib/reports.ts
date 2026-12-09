@@ -17,6 +17,7 @@ import {
 export interface MonthlyClosingData {
   periodKey: string; // 'YYYY-MM' ou 'all'
   periodLabel: string;
+  cityLabel?: string;
   totalSalesCount: number;
   totalRevenue: number;
   totalCost: number;
@@ -49,7 +50,8 @@ export function buildMonthlyClosingData(
   purchases: Purchase[],
   installments: CreditInstallment[],
   periodKey: string,
-  todayISO = getTodayISO()
+  todayISO = getTodayISO(),
+  cityLabel?: string
 ): MonthlyClosingData {
   const isAll = periodKey === 'all';
   const filteredSales = (
@@ -110,6 +112,7 @@ export function buildMonthlyClosingData(
   return {
     periodKey,
     periodLabel: isAll ? 'Todo o Período' : formatMonthLabel(periodKey),
+    cityLabel,
     totalSalesCount: filteredSales.length,
     totalRevenue,
     totalCost,
@@ -144,7 +147,11 @@ export function buildMonthlyClosingCsv(data: MonthlyClosingData): string {
     rows.push(cols.map(csvCell).join(';'));
   };
 
-  pushRow(['Fechamento Mensal - CestaGestão', data.periodLabel]);
+  pushRow([
+    'Fechamento Mensal - CestaGestão',
+    data.periodLabel,
+    data.cityLabel ? `Frente: ${data.cityLabel}` : 'Todas as Cidades',
+  ]);
   pushRow([]);
   pushRow(['Indicador', 'Valor']);
   pushRow(['Quantidade de Vendas', data.totalSalesCount]);
@@ -161,6 +168,7 @@ export function buildMonthlyClosingCsv(data: MonthlyClosingData): string {
   pushRow([]);
   pushRow([
     'Data',
+    'Cidade',
     'Cliente',
     'Forma Pagamento',
     'Status',
@@ -175,9 +183,11 @@ export function buildMonthlyClosingCsv(data: MonthlyClosingData): string {
 
   for (const sale of data.sales) {
     const items = data.saleItemsByVendaId.get(sale.id) ?? [];
+    const saleCity = sale.cidade || 'Sem cidade';
     if (items.length === 0) {
       pushRow([
         formatDateBR(sale.data),
+        saleCity,
         sale.clienteNome,
         sale.formaPagamento,
         sale.statusPagamento,
@@ -194,6 +204,7 @@ export function buildMonthlyClosingCsv(data: MonthlyClosingData): string {
     for (const item of items) {
       pushRow([
         formatDateBR(sale.data),
+        saleCity,
         sale.clienteNome,
         sale.formaPagamento,
         sale.statusPagamento,
@@ -227,6 +238,7 @@ export function buildMonthlyClosingHtml(
 ): string {
   const safeCompany = escapeHtml(companyName || 'CestaGestão');
   const safePeriod = escapeHtml(data.periodLabel);
+  const safeCity = data.cityLabel ? escapeHtml(data.cityLabel) : 'Todas as Cidades';
 
   const salesRowsHtml = data.sales
     .map((sale) => {
@@ -234,11 +246,12 @@ export function buildMonthlyClosingHtml(
       const summaryText = items
         .map((i) => `${formatNumber(i.quantidade)}x ${escapeHtml(i.itemNome)}`)
         .join(', ');
+      const saleCity = escapeHtml(sale.cidade || 'Sem cidade');
       return `
         <tr>
           <td>${escapeHtml(formatDateBR(sale.data))}</td>
           <td>
-            <strong>${escapeHtml(sale.clienteNome)}</strong>
+            <strong>${escapeHtml(sale.clienteNome)}</strong> <span class="sub">(${saleCity})</span>
             ${summaryText ? `<div class="sub">${summaryText}</div>` : ''}
           </td>
           <td>${escapeHtml(sale.formaPagamento.toUpperCase())}</td>
@@ -278,7 +291,7 @@ export function buildMonthlyClosingHtml(
   <header>
     <div>
       <h1>${safeCompany} — Fechamento (${safePeriod})</h1>
-      <div class="meta">Gerado em ${escapeHtml(formatDateBR(getTodayISO()))} · ${data.totalSalesCount} venda(s) e ${data.totalPurchasesCount} compra(s)</div>
+      <div class="meta">Frente: ${safeCity} · Gerado em ${escapeHtml(formatDateBR(getTodayISO()))} · ${data.totalSalesCount} venda(s) e ${data.totalPurchasesCount} compra(s)</div>
     </div>
     <button class="btn-print" onclick="window.print()">Imprimir / Salvar PDF</button>
   </header>

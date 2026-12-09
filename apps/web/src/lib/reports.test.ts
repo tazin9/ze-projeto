@@ -21,6 +21,7 @@ const sales: Sale[] = [
     statusPagamento: 'pago',
     observacao: '',
     origem: 'manual',
+    cidade: 'Cássia',
   },
   {
     id: 'v2',
@@ -35,6 +36,7 @@ const sales: Sale[] = [
     statusPagamento: 'parcial',
     observacao: '',
     origem: 'foto',
+    cidade: 'Ibiraci',
   },
 ];
 
@@ -88,6 +90,7 @@ const installments: CreditInstallment[] = [
     valorPago: 0,
     dataPagamento: '',
     status: 'Pendente',
+    cidade: 'Ibiraci',
   },
 ];
 
@@ -113,33 +116,38 @@ describe('Relatórios de fechamento mensal (CSV e PDF/HTML)', () => {
     expect(dec.overdueCreditTotal).toBe(150);
   });
 
-  it('gera CSV UTF-8 com BOM, separador ponto-e-vírgula e escape de aspas/ponto-e-vírgula', () => {
+  it('gera CSV UTF-8 com BOM, separador ponto-e-vírgula, coluna Cidade e escape de aspas/ponto-e-vírgula', () => {
     const all = buildMonthlyClosingData(
       sales,
       saleItems,
       purchases,
       installments,
       'all',
-      '2026-12-09'
+      '2026-12-09',
+      'Ibiraci'
     );
     const csv = buildMonthlyClosingCsv(all);
     expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('Frente: Ibiraci');
+    expect(csv).toContain('Data;Cidade;Cliente;');
     expect(csv).toContain('Faturamento Total (R$);350,00');
     expect(csv).toContain('Lucro Líquido (R$);110,00');
     expect(csv).toContain('"Maria; Souza"');
   });
 
-  it('gera HTML imprimível com escape XSS e botão de impressão', () => {
+  it('gera HTML imprimível com escape XSS, frente selecionada e botão de impressão', () => {
     const all = buildMonthlyClosingData(
       sales,
       saleItems,
       purchases,
       installments,
       'all',
-      '2026-12-09'
+      '2026-12-09',
+      'Cássia'
     );
     const html = buildMonthlyClosingHtml('Empresa <Boa>', all);
     expect(html).toContain('Empresa &lt;Boa&gt;');
+    expect(html).toContain('Frente: Cássia');
     expect(html).toContain('João &lt;Teste&gt;');
     expect(html).toContain('window.print()');
   });

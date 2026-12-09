@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import type { NavTab } from '../../types';
+import { CityFrontSelector } from '../ui/CityFrontSelector';
 import { PinLockModal } from './PinLockModal';
 
 interface NavItem {
@@ -74,6 +75,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     settings,
     activeTab,
     setActiveTab,
+    activeCity,
+    activeCityConfig,
     updateSettings,
     refreshData,
     isLoading,
@@ -322,6 +325,15 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 Fechar
               </button>
+            </div>
+          ) : null}
+
+          <CityFrontSelector />
+
+          {activeCity !== 'all' &&
+          (activeTab === 'inventory' || activeTab === 'suppliers') ? (
+            <div className="mb-4 rounded-xl border border-sky-200/80 bg-sky-50/70 px-3.5 py-2 text-[11px] text-sky-900 sm:text-xs dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-200">
+              <strong>Estoque e compras centralizados:</strong> o catálogo, saldos e fornecedores atendem todas as cidades em conjunto (frente ativa: <strong>{activeCityConfig?.nome ?? activeCity}</strong>).
             </div>
           ) : null}
 

@@ -9,6 +9,7 @@ import {
   calculateBuildableBaskets,
   calculateWeightedAverageCost,
   compareMonths,
+  computeCityBreakdown,
   computeClientSummaries,
   computeDashboardMetrics,
   computeInstallmentStatus,
@@ -19,8 +20,10 @@ import {
   computeSupplierSummaries,
   computeTypeSplit,
 } from './calculations';
+import { DEFAULT_CITIES } from './cities';
 import type {
   BasketItem,
+  ClientRecord,
   CreditInstallment,
   Product,
   Purchase,
@@ -162,6 +165,7 @@ describe('Fiado e parcelas', () => {
     valorPago: 0,
     dataPagamento: '',
     status: 'Pendente',
+    cidade: 'Cássia',
   };
 
   it('identifica status Pendente, Parcial, Atrasado e Pago corretamente', () => {
@@ -206,6 +210,7 @@ describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
       statusPagamento: 'pago',
       observacao: '',
       origem: 'manual',
+      cidade: 'Cássia',
     },
     {
       id: 'v2',
@@ -220,6 +225,7 @@ describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
       statusPagamento: 'parcial',
       observacao: '',
       origem: 'foto',
+      cidade: 'Ibiraci',
     },
   ];
 
@@ -348,5 +354,202 @@ describe('Sazonalidade, KPIs e Ranking de Lucro', () => {
     const sched3x = buildPresetInstallmentSchedule('2026-12-09', 3, 30, 100);
     expect(sched3x.map((s) => s.presetDays)).toEqual([30, 60, 90]);
     expect(sched3x.reduce((s, x) => s + x.valorPrevisto, 0)).toBe(100);
+  });
+
+  it('consolida breakdown por cidade incluindo vendas sem cidade e mescla clientes cadastrados', () => {
+    const extraSales: Sale[] = [
+      ...sales,
+      {
+        id: 'v3',
+        data: '2026-09-12',
+        clienteNome: 'João',
+        clienteTelefone: '',
+        formaPagamento: 'pix',
+        valorTotal: 100,
+        valorPago: 100,
+        custoTotal: 70,
+        lucroTotal: 30,
+        statusPagamento: 'pago',
+        observacao: '',
+        origem: 'manual',
+        cidade: '',
+      },
+    ];
+    const openInst: CreditInstallment = {
+      id: 'fp_ib',
+      vendaId: 'v2',
+      clienteNome: 'Ana',
+      clienteTelefone: '35999998888',
+      numeroParcela: 1,
+      dataPrevista: '2026-09-20',
+      valorPrevisto: 200,
+      valorPago: 0,
+      dataPagamento: '',
+      status: 'Pendente',
+      cidade: 'Ibiraci',
+    };
+
+    const cityRows = computeCityBreakdown(
+      extraSales,
+      [openInst],
+      DEFAULT_CITIES,
+      null,
+      '2026-10-01'
+    );
+    expect(cityRows.find((r) => r.city === 'Ibiraci')).toMatchObject({
+      faturamento: 300,
+      lucro: 90,
+      aReceber: 200,
+      atrasado: 200,
+    });
+    expect(cityRows.find((r) => r.city === 'Cássia')).toMatchObject({
+      faturamento: 200,
+      lucro: 60,
+    });
+    const untagged = cityRows.find((r) => r.isUntagged);
+    expect(untagged).toMatchObject({
+      label: 'Sem cidade',
+      faturamento: 100,
+      vendas: 1,
+    });
+
+    const registeredClients: ClientRecord[] = [
+      {
+        id: 'cli_joao',
+        nome: 'João',
+        telefone: '35999990000',
+        cidadeId: 'cid_cassia',
+        cidade: 'Cássia',
+        observacao: 'Cliente antigo',
+        atualizadoEm: '2026-09-12',
+      },
+      {
+        id: 'cli_novo',
+        nome: 'Novo Sem Compra',
+        telefone: '',
+        cidadeId: 'cid_pratapolis',
+        cidade: 'Pratápolis',
+        observacao: '',
+        atualizadoEm: '2026-10-01',
+      },
+    ];
+    const mergedClients = computeClientSummaries(
+      extraSales,
+      saleItems,
+      [openInst],
+      '2026-10-01',
+      registeredClients,
+      DEFAULT_CITIES
+    );
+    const joao = mergedClients.find((c) => c.name === 'João')!;
+    expect(joao.cidadeId).toBe('cid_cassia');
+    expect(joao.cidade).toBe('Cássia');
+    expect(joao.untaggedSalesCount).toBe(1);
+    const novo = mergedClients.find((c) => c.name === 'Novo Sem Compra')!;
+    expect(novo.cidadeId).toBe('cid_pratapolis');
+    expect(novo.cidade).toBe('Pratápolis');
+    expect(novo.salesCount).toBe(0);
+  });
+
+  it('isola clientes homônimos por clienteId e agrupa cidades por cidadeId mesmo se renomeada', () => {
+    const homonymClients: ClientRecord[] = [
+      {
+        id: 'cli_maria_cassia',
+        nome: 'Maria Aparecida',
+        telefone: '35911111111',
+        cidadeId: 'cid_cassia',
+        cidade: 'Cássia',
+        observacao: '',
+        atualizadoEm: '2026-12-01',
+      },
+      {
+        id: 'cli_maria_ibiraci',
+        nome: 'Maria Aparecida',
+        telefone: '35922222222',
+        cidadeId: 'cid_ibiraci',
+        cidade: 'Ibiraci',
+        observacao: '',
+        atualizadoEm: '2026-12-01',
+      },
+    ];
+    const homonymSales: Sale[] = [
+      {
+        id: 'vh_1',
+        data: '2026-12-01',
+        clienteId: 'cli_maria_cassia',
+        clienteNome: 'Maria Aparecida',
+        clienteTelefone: '35911111111',
+        formaPagamento: 'pix',
+        valorTotal: 150,
+        valorPago: 150,
+        custoTotal: 100,
+        lucroTotal: 50,
+        statusPagamento: 'pago',
+        observacao: '',
+        origem: 'manual',
+        cidadeId: 'cid_cassia',
+        cidade: 'Cassia', // nome antigo sem acento deve consolidar em cid_cassia
+      },
+      {
+        id: 'vh_2',
+        data: '2026-12-02',
+        clienteId: 'cli_maria_ibiraci',
+        clienteNome: 'Maria Aparecida',
+        clienteTelefone: '35922222222',
+        formaPagamento: 'fiado',
+        valorTotal: 300,
+        valorPago: 0,
+        custoTotal: 200,
+        lucroTotal: 100,
+        statusPagamento: 'pendente',
+        observacao: '',
+        origem: 'manual',
+        cidadeId: 'cid_ibiraci',
+        cidade: 'Ibiraci',
+      },
+    ];
+    const homonymInsts: CreditInstallment[] = [
+      {
+        id: 'fp_h2',
+        vendaId: 'vh_2',
+        clienteId: 'cli_maria_ibiraci',
+        clienteNome: 'Maria Aparecida',
+        clienteTelefone: '35922222222',
+        numeroParcela: 1,
+        dataPrevista: '2026-12-20',
+        valorPrevisto: 300,
+        valorPago: 0,
+        dataPagamento: '',
+        status: 'Pendente',
+        cidadeId: 'cid_ibiraci',
+        cidade: 'Ibiraci',
+      },
+    ];
+
+    const summaries = computeClientSummaries(
+      homonymSales,
+      [],
+      homonymInsts,
+      '2026-12-09',
+      homonymClients,
+      DEFAULT_CITIES
+    );
+    expect(summaries).toHaveLength(2);
+    const mariaCassia = summaries.find((c) => c.id === 'cli_maria_cassia')!;
+    const mariaIbiraci = summaries.find((c) => c.id === 'cli_maria_ibiraci')!;
+    expect(mariaCassia.totalSpent).toBe(150);
+    expect(mariaCassia.openCredit).toBe(0);
+    expect(mariaIbiraci.totalSpent).toBe(300);
+    expect(mariaIbiraci.openCredit).toBe(300);
+
+    const cityRows = computeCityBreakdown(
+      homonymSales,
+      homonymInsts,
+      DEFAULT_CITIES,
+      null,
+      '2026-12-09'
+    );
+    expect(cityRows.find((r) => r.cityId === 'cid_cassia')?.faturamento).toBe(150);
+    expect(cityRows.find((r) => r.cityId === 'cid_ibiraci')?.faturamento).toBe(300);
   });
 });

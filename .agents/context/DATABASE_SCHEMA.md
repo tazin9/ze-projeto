@@ -99,6 +99,9 @@ Cabeçalho de vendas realizadas (à vista ou fiado).
 | 11 | `observacao` | `string` | Observações gerais |
 | 12 | `origem` | `string` | `manual` ou `foto_ia` |
 | 13 | `foto_url` | `string` | URL do comprovante no Google Drive (se houver) |
+| 14 | `cidade` | `string` | Cidade/frente da venda (ex.: `Cássia`, `Ibiraci`, `Delfinópolis`, `Pratápolis`) |
+| 15 | `cliente_id` | `string` | FK → `Clientes.id` (garante unicidade para clientes homônimos) |
+| 16 | `cidade_id` | `string` | FK → `Cidades.id` |
 
 ---
 
@@ -137,3 +140,35 @@ Parcelas e vencimentos de vendas no fiado.
 | 8 | `valor_pago` | `number` | Valor já pago nesta parcela |
 | 9 | `data_pagamento` | `string` | Data da última quitação (`YYYY-MM-DD` ou vazio) |
 | 10 | `status` | `string` | `pendente`, `parcial` ou `pago` |
+| 11 | `cidade` | `string` | Cidade/frente da venda associada |
+| 12 | `cliente_id` | `string` | FK → `Clientes.id` |
+| 13 | `cidade_id` | `string` | FK → `Cidades.id` |
+
+---
+
+## 9. `Clientes`
+
+Cadastro de clientes com tag de cidade para organização, autocomplete e filtro por frente.
+
+| Ordem | Coluna | Tipo JSON | Descrição |
+| :---: | :--- | :--- | :--- |
+| 1 | `id` | `string` | Identificador único (ex.: `cli_...`) |
+| 2 | `nome` | `string` | Nome do cliente |
+| 3 | `telefone` | `string` | Telefone / WhatsApp do cliente |
+| 4 | `cidade` | `string` | Tag de cidade associada ao cliente |
+| 5 | `observacao` | `string` | Observações de entrega ou referência |
+| 6 | `atualizado_em` | `string` | Timestamp ISO 8601 da última alteração |
+| 7 | `cidade_id` | `string` | FK → `Cidades.id` |
+
+---
+
+## 10. `Cidades`
+
+Lista sincronizada das frentes de atendimento (pré-populada com Cássia, Ibiraci, Delfinópolis e Pratápolis).
+
+| Ordem | Coluna | Tipo JSON | Descrição |
+| :---: | :--- | :--- | :--- |
+| 1 | `id` | `string` | Identificador único (ex.: `cid_cassia`) |
+| 2 | `nome` | `string` | Nome da cidade/frente |
+| 3 | `cor` | `string` | Cor da tag (`emerald`, `blue`, `amber`, `purple`, `rose`, `teal`, `indigo`, `slate`) |
+| 4 | `ativa` | `boolean` | `true` se visível no seletor global de frentes |

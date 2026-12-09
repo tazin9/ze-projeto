@@ -6,7 +6,7 @@
 | :--- | :--- | :--- | :--- |
 | **Apresentação / PWA** | React 19, TypeScript, Tailwind CSS v4, Recharts, Vite PWA | `apps/web/` | UI responsiva mobile-first, cache local (`localStorage`), fila/estado otimista, captura/compressão de imagem e gráficos. |
 | **API / Orquestração** | Google Apps Script (V8) | `backend/apps-script/Code.gs` | Autenticação por PIN, lock transacional (`LockService`), cálculo de custo médio, baixa de estoque, controle de fiado, proxy seguro para Gemini. |
-| **Persistência Tabular** | Google Sheets (8 abas) | Planilha `1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk` | Banco de dados relacional simples, editável e auditável pelo usuário diretamente no Google Planilhas. |
+| **Persistência Tabular** | Google Sheets (10 abas) | Planilha `1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk` | Banco de dados relacional simples, editável e auditável pelo usuário diretamente no Google Planilhas. |
 | **Armazenamento de Mídia** | Google Drive | Pasta `18vMv-weiRubQw0N-ro48eVa5k_jtE8gt` (`Comprovantes/YYYY-MM/`) | Guarda fotos originais de notas de compra e comprovantes de venda/fiado com URL vinculada na linha da transação. |
 | **Extração Inteligente (OCR/IA)** | Gemini `gemini-2.5-flash` (`generativelanguage.googleapis.com`) | Chamada via `UrlFetchApp` no Apps Script | Lê imagem base64 + catálogo atual de produtos/cestas e retorna JSON estruturado com itens, quantidades, preços, forma de pagamento e parcelas. |
 | **Hospedagem Estática** | GitHub Pages + GitHub Actions | `.github/workflows/deploy.yml` | Build contínuo de `apps/web/dist` após testes Vitest passando. |
@@ -50,7 +50,9 @@ Todas as requisições exigem `{ pin: string, action: string }`.
       "purchaseItems": [],
       "sales": [],
       "saleItems": [],
-      "installments": []
+      "installments": [],
+      "clients": [],
+      "cities": []
     }
   }
   ```
@@ -91,8 +93,11 @@ Todas as requisições exigem `{ pin: string, action: string }`.
     "action": "recordSale",
     "sale": {
       "data": "YYYY-MM-DD",
+      "cliente_id": "cli_...",
       "cliente_nome": "...",
       "cliente_telefone": "...",
+      "cidade_id": "cid_cassia",
+      "cidade": "Cássia",
       "forma_pagamento": "dinheiro|pix|cartao|fiado",
       "valor_total": 150,
       "valor_pago": 50,
@@ -109,8 +114,19 @@ Todas as requisições exigem `{ pin: string, action: string }`.
   1. Salva foto em `Comprovantes/YYYY-MM/` (se enviada).
   2. Para cada item, congela `custo_unitario_snapshot` (custo médio do produto ou soma da receita da cesta) e calcula `lucro_item`.
   3. Deduz estoque em `Produtos` (direto ou multiplicado pela receita da cesta).
-  4. Grava `Vendas`, `VendaItens` e (se `fiado` ou houver parcelas) `FiadoParcelas`.
+  4. Grava `Vendas` (com `cidade`), `VendaItens` e (se `fiado` ou houver parcelas) `FiadoParcelas` (com `cidade`).
+  5. Faz auto-cadastro ou complementa `cidade`/`telefone` do cliente na aba `Clientes`.
 - **Response:** `{ ok: true, saleId, fotoUrl, data }`.
+
+### `saveClient`
+- **Request:** `{ pin, action: 'saveClient', client: { id?, nome, telefone, cidade_id?, cidade, observacao }, syncHistoryMode?: 'none'|'missing_only'|'all', previousName? }`
+- **Comportamento:** Adquire `LockService`, valida unicidade (`nome` + `cidade_id`), faz upsert por `id`/nome+cidade na aba `Clientes` e, conforme `syncHistoryMode`, propaga `cliente_id`, `cidade_id` e `cidade` para `Vendas` e `FiadoParcelas`.
+- **Response:** `{ ok: true, client, data }`.
+
+### `saveCities`
+- **Request:** `{ pin, action: 'saveCities', cities: [{ id?, nome, cor, ativa }] }`
+- **Comportamento:** Adquire `LockService`, sanitiza/deduplica cidades e reescreve a aba `Cidades`.
+- **Response:** `{ ok: true, data }`.
 
 ### `payInstallment`
 - **Request:** `{ pin, action: 'payInstallment', installmentId, amount?, valorPago?, dataPagamento? }`
@@ -119,5 +135,5 @@ Todas as requisições exigem `{ pin: string, action: string }`.
 
 ### `extractFromImage`
 - **Request:** `{ pin, action: 'extractFromImage', imageBase64, mimeType?, modeHint? }`
-- **Comportamento:** Envia imagem + resumo do catálogo (`Produtos` e `Cestas`) para `gemini-2.5-flash` com `responseMimeType: "application/json"` e `temperature: 0.1`.
-- **Response:** `{ ok: true, extracted: { mode, date, partyName, partyPhone, paymentMethod, totalAmount, paidAmount, dueDates, notes, items } }`.
+- **Comportamento:** Envia imagem + resumo do catálogo (`Produtos`, `Cestas`, `Cidades` e `Clientes`) para `gemini-2.5-flash` com `responseMimeType: "application/json"` e `temperature: 0.1`.
+- **Response:** `{ ok: true, extracted: { mode, date, partyName, partyPhone, city, paymentMethod, totalAmount, paidAmount, dueDates, notes, items } }`.

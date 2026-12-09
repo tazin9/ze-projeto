@@ -24,12 +24,19 @@ import {
   openPrintableReport,
 } from '../lib/reports';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { CityBadge } from '../components/ui/CityBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { DetailModal } from '../components/ui/DetailModal';
+import {
+  filterInstallmentsByCity,
+  filterSaleItemsBySales,
+  filterSalesByCity,
+  normalizeCityKey,
+} from '../lib/cities';
 import type { PurchaseItem, SaleItem } from '../types';
 
 export function HistoryPage() {
-  const { snapshot, settings, showToast } = useApp();
+  const { snapshot, settings, showToast, activeCity, activeCityConfig } = useApp();
   const [tab, setTab] = useState<'vendas' | 'compras'>('vendas');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -39,9 +46,24 @@ export function HistoryPage() {
     | null
   >(null);
 
+  const scopedSales = useMemo(
+    () => filterSalesByCity(snapshot.sales, activeCity, snapshot.cities),
+    [snapshot.sales, activeCity, snapshot.cities]
+  );
+
+  const scopedSaleItems = useMemo(
+    () => filterSaleItemsBySales(snapshot.saleItems, scopedSales),
+    [snapshot.saleItems, scopedSales]
+  );
+
+  const scopedInstallments = useMemo(
+    () => filterInstallmentsByCity(snapshot.installments, snapshot.sales, activeCity, snapshot.cities),
+    [snapshot.installments, snapshot.sales, activeCity, snapshot.cities]
+  );
+
   const availableMonths = useMemo(
-    () => getAvailableMonths(snapshot.sales, snapshot.purchases),
-    [snapshot.sales, snapshot.purchases]
+    () => getAvailableMonths(scopedSales, snapshot.purchases),
+    [scopedSales, snapshot.purchases]
   );
   const [selectedMonth, setSelectedMonth] = useState<string>(() => availableMonths[0] ?? 'all');
 
@@ -50,26 +72,35 @@ export function HistoryPage() {
       ? selectedMonth
       : availableMonths[0] ?? 'all';
 
+  const cityLabel = activeCity === 'all' ? undefined : activeCityConfig?.nome ?? activeCity;
+
   function handleExportCsv() {
     const data = buildMonthlyClosingData(
-      snapshot.sales,
-      snapshot.saleItems,
+      scopedSales,
+      scopedSaleItems,
       snapshot.purchases,
-      snapshot.installments,
-      activeClosingPeriod
+      scopedInstallments,
+      activeClosingPeriod,
+      undefined,
+      cityLabel
     );
     const csv = buildMonthlyClosingCsv(data);
-    downloadCsvFile(`fechamento-${activeClosingPeriod}.csv`, csv);
+    const citySlug = cityLabel
+      ? `-${normalizeCityKey(cityLabel).replace(/\s+/g, '-')}`
+      : '';
+    downloadCsvFile(`fechamento-${activeClosingPeriod}${citySlug}.csv`, csv);
     showToast('Planilha CSV de fechamento exportada.');
   }
 
   function handlePrintReport() {
     const data = buildMonthlyClosingData(
-      snapshot.sales,
-      snapshot.saleItems,
+      scopedSales,
+      scopedSaleItems,
       snapshot.purchases,
-      snapshot.installments,
-      activeClosingPeriod
+      scopedInstallments,
+      activeClosingPeriod,
+      undefined,
+      cityLabel
     );
     const html = buildMonthlyClosingHtml(settings.companyName, data);
     const opened = openPrintableReport(html);
@@ -80,17 +111,18 @@ export function HistoryPage() {
 
   const filteredSales = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return [...snapshot.sales]
+    return [...scopedSales]
       .sort((a, b) => b.data.localeCompare(a.data))
       .filter((s) => {
         if (!q) return true;
         return (
           s.clienteNome.toLowerCase().includes(q) ||
           s.formaPagamento.toLowerCase().includes(q) ||
-          s.observacao.toLowerCase().includes(q)
+          s.observacao.toLowerCase().includes(q) ||
+          s.cidade.toLowerCase().includes(q)
         );
       });
-  }, [snapshot.sales, search]);
+  }, [scopedSales, search]);
 
   const filteredPurchases = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -127,7 +159,7 @@ export function HistoryPage() {
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            Vendas ({snapshot.sales.length})
+            Vendas ({scopedSales.length})
           </button>
           <button
             type="button"
@@ -219,6 +251,7 @@ export function HistoryPage() {
                         <span className="text-sm font-bold text-slate-900 dark:text-slate-50">
                           {sale.clienteNome}
                         </span>
+                        <CityBadge city={sale.cidade} cities={snapshot.cities} compact />
                         <StatusBadge
                           label={sale.formaPagamento.toUpperCase()}
                           variant={sale.formaPagamento === 'fiado' ? 'amber' : 'slate'}
@@ -315,15 +348,21 @@ export function HistoryPage() {
             })}
           </div>
         )
-      ) : filteredPurchases.length === 0 ? (
-        <EmptyState
-          icon={<History className="h-6 w-6" />}
-          title="Nenhuma compra encontrada"
-          description="Registre uma nova compra para abastecer o estoque."
-        />
       ) : (
         <div className="space-y-3">
-          {filteredPurchases.map((purchase) => {
+          {activeCity !== 'all' ? (
+            <div className="rounded-xl border border-sky-200/80 bg-sky-50/70 px-3.5 py-2 text-xs text-sky-900 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-200">
+              Compras abastecem o estoque central para todas as cidades (mostrando todas as entradas).
+            </div>
+          ) : null}
+          {filteredPurchases.length === 0 ? (
+            <EmptyState
+              icon={<History className="h-6 w-6" />}
+              title="Nenhuma compra encontrada"
+              description="Registre uma nova compra para abastecer o estoque."
+            />
+          ) : (
+            filteredPurchases.map((purchase) => {
             const isOpen = expandedId === purchase.id;
             const items = snapshot.purchaseItems.filter(
               (i) => i.compraId === purchase.id
@@ -423,7 +462,8 @@ export function HistoryPage() {
                 ) : null}
               </div>
             );
-          })}
+          })
+          )}
         </div>
       )}
 

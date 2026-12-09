@@ -57,7 +57,13 @@ export function getTodayISO(): string {
   return `${y}-${m}-${d}`;
 }
 
+let idSequence = 0;
+
 export function createId(prefix: string): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  idSequence = (idSequence + 1) % 1000000;
   const rand = Math.random().toString(36).slice(2, 7);
-  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+  return `${prefix}_${Date.now().toString(36)}_${idSequence.toString(36)}_${rand}`;
 }

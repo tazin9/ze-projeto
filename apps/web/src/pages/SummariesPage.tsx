@@ -5,6 +5,7 @@ import {
   BarChart3,
   ChevronDown,
   Flame,
+  MapPin,
   Percent,
   PieChart as PieChartIcon,
   TrendingDown,
@@ -30,6 +31,7 @@ import {
   calculateBasketCost,
   calculateBuildableBaskets,
   compareMonths,
+  computeCityBreakdown,
   computePaymentMethodBreakdown,
   computePeriodHighlights,
   computeProductProfitRanking,
@@ -46,6 +48,11 @@ import {
   formatPercent,
   getTodayISO,
 } from '../lib/formatters';
+import {
+  CITY_COLOR_META,
+  filterSaleItemsBySales,
+  filterSalesByCity,
+} from '../lib/cities';
 import { getAvailableMonths } from '../lib/reports';
 import type { Sale } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
@@ -84,12 +91,15 @@ function getSummaryStartISO(period: SummaryPeriod): string | null {
 }
 
 export function SummariesPage() {
-  const { snapshot, setActiveTab } = useApp();
+  const { snapshot, setActiveTab, activeCity, activeCityConfig, setActiveCity } = useApp();
 
   const [period, setPeriod] = useState<SummaryPeriod>('180d');
   const periodStartISO = useMemo(() => getSummaryStartISO(period), [period]);
+  const todayISO = getTodayISO();
+  const activeCityName = activeCityConfig?.nome ?? activeCity;
 
   const [openAccordions, setOpenAccordions] = useState({
+    cities: true,
     months: false,
     compareItems: false,
     payments: false,
@@ -101,30 +111,51 @@ export function SummariesPage() {
   );
   const [modalState, setModalState] = useState<SummaryModalState>(null);
 
+  const scopedSales = useMemo(
+    () => filterSalesByCity(snapshot.sales, activeCity, snapshot.cities),
+    [snapshot.sales, activeCity, snapshot.cities]
+  );
+
+  const scopedSaleItems = useMemo(
+    () => filterSaleItemsBySales(snapshot.saleItems, scopedSales),
+    [snapshot.saleItems, scopedSales]
+  );
+
   const periodSales = useMemo(
     () =>
       periodStartISO
-        ? snapshot.sales.filter((s) => s.data >= periodStartISO)
-        : snapshot.sales,
-    [snapshot.sales, periodStartISO]
+        ? scopedSales.filter((s) => s.data >= periodStartISO)
+        : scopedSales,
+    [scopedSales, periodStartISO]
   );
 
   const periodSaleItems = useMemo(() => {
-    if (!periodStartISO) return snapshot.saleItems;
+    if (!periodStartISO) return scopedSaleItems;
     const ids = new Set(periodSales.map((s) => s.id));
-    return snapshot.saleItems.filter((si) => ids.has(si.vendaId));
-  }, [snapshot.saleItems, periodSales, periodStartISO]);
+    return scopedSaleItems.filter((si) => ids.has(si.vendaId));
+  }, [scopedSaleItems, periodSales, periodStartISO]);
 
   const highlights = useMemo(
     () =>
-      computePeriodHighlights(snapshot.sales, snapshot.saleItems, periodStartISO),
-    [snapshot.sales, snapshot.saleItems, periodStartISO]
+      computePeriodHighlights(scopedSales, scopedSaleItems, periodStartISO),
+    [scopedSales, scopedSaleItems, periodStartISO]
   );
+
+  const cityComparison = useMemo(() => {
+    if (activeCity !== 'all') return [];
+    return computeCityBreakdown(
+      snapshot.sales,
+      snapshot.installments,
+      snapshot.cities,
+      periodStartISO,
+      todayISO
+    );
+  }, [activeCity, snapshot.sales, snapshot.installments, snapshot.cities, periodStartISO, todayISO]);
 
   // Bloco: Comparar Meses
   const availableMonths = useMemo(
-    () => getAvailableMonths(snapshot.sales, snapshot.purchases),
-    [snapshot.sales, snapshot.purchases]
+    () => getAvailableMonths(scopedSales, snapshot.purchases),
+    [scopedSales, snapshot.purchases]
   );
   const [monthA, setMonthA] = useState<string>(() => availableMonths[0] ?? '');
   const [monthB, setMonthB] = useState<string>(
@@ -139,8 +170,8 @@ export function SummariesPage() {
     : availableMonths[1] ?? availableMonths[0] ?? '';
 
   const monthComparison = useMemo(
-    () => compareMonths(snapshot.sales, resolvedMonthA, resolvedMonthB),
-    [snapshot.sales, resolvedMonthA, resolvedMonthB]
+    () => compareMonths(scopedSales, resolvedMonthA, resolvedMonthB),
+    [scopedSales, resolvedMonthA, resolvedMonthB]
   );
 
   const monthChartData = useMemo(() => {
@@ -161,8 +192,8 @@ export function SummariesPage() {
 
   // Bloco: Comparar Produtos e Cestas (com menus separados para Cestas e Produtos)
   const allRanking = useMemo(
-    () => computeProductProfitRanking(snapshot.saleItems),
-    [snapshot.saleItems]
+    () => computeProductProfitRanking(scopedSaleItems),
+    [scopedSaleItems]
   );
   const basketRanking = useMemo(
     () => allRanking.filter((r) => r.tipo === 'cesta'),
@@ -211,14 +242,14 @@ export function SummariesPage() {
   );
 
   const marginTrend = useMemo(() => {
-    return computeSeasonalitySeries(snapshot.sales).map((pt) => ({
+    return computeSeasonalitySeries(scopedSales).map((pt) => ({
       label: formatMonthLabel(pt.yearMonth),
       margem:
         pt.faturamento > 0
           ? Math.round((pt.lucro / pt.faturamento) * 1000) / 10
           : 0,
     }));
-  }, [snapshot.sales]);
+  }, [scopedSales]);
 
   function toggleAccordion(key: keyof typeof openAccordions) {
     setOpenAccordions((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -278,10 +309,14 @@ export function SummariesPage() {
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-slate-50">
-          Resumos & Comparações
+          {activeCity === 'all'
+            ? 'Resumos & Comparações'
+            : `Resumos — ${activeCityName}`}
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Destaques do período, comparações entre meses e produtos, e análise de pagamentos.
+          {activeCity === 'all'
+            ? 'Destaques globais, comparativo entre cidades, meses e produtos.'
+            : `Análise de vendas, produtos e pagamentos na frente ${activeCityName}.`}
         </p>
       </div>
 
@@ -460,6 +495,114 @@ export function SummariesPage() {
 
       {/* Gráficos em Menus Sanfona */}
       <div className="space-y-3">
+        {activeCity === 'all' && cityComparison.length > 0 ? (
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              aria-expanded={openAccordions.cities}
+              onClick={() => toggleAccordion('cities')}
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+            >
+              <div className="flex items-center gap-2.5">
+                <MapPin className="h-4 w-4 text-emerald-600" />
+                <span className="text-sm font-bold">Comparativo entre Cidades</span>
+                <StatusBadge label={`${cityComparison.length}`} variant="emerald" />
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 text-slate-400 transition-transform ${
+                  openAccordions.cities ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {openAccordions.cities ? (
+              <div className="border-t border-slate-100 p-5 dark:border-slate-800">
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                  <div className="h-56 lg:col-span-5">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={cityComparison}
+                        margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                        <XAxis
+                          dataKey="label"
+                          tick={{ fontSize: 11, fill: '#64748b' }}
+                          axisLine={false}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{ fontSize: 11, fill: '#64748b' }}
+                          axisLine={false}
+                          tickLine={false}
+                          tickFormatter={(v) => `R$${Math.round(Number(v))}`}
+                        />
+                        <Tooltip
+                          formatter={(value, name) => [
+                            formatCurrency(Number(value)),
+                            name === 'faturamento' ? 'Faturamento' : 'Lucro',
+                          ]}
+                        />
+                        <Bar dataKey="faturamento" fill="#334155" radius={[6, 6, 0, 0]} />
+                        <Bar dataKey="lucro" fill="#059669" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="overflow-x-auto lg:col-span-7">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
+                        <tr>
+                          <th className="py-2 pr-3 font-semibold">Cidade</th>
+                          <th className="py-2 px-2 font-semibold">Vendas</th>
+                          <th className="py-2 px-2 font-semibold">Faturamento</th>
+                          <th className="py-2 px-2 font-semibold">Lucro</th>
+                          <th className="py-2 pl-2 text-right font-semibold">Fiado Aberto</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {cityComparison.map((row) => {
+                          const meta = CITY_COLOR_META[row.color] ?? CITY_COLOR_META.slate;
+                          return (
+                            <tr
+                              key={row.cityId}
+                              onClick={() => {
+                                if (!row.isUntagged) setActiveCity(row.cityId);
+                              }}
+                              className={
+                                row.isUntagged
+                                  ? 'text-slate-500'
+                                  : 'cursor-pointer transition hover:bg-emerald-50/50 dark:hover:bg-slate-800/40'
+                              }
+                            >
+                              <td className="py-2.5 pr-3 font-semibold">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className={`h-2 w-2 rounded-full ${meta.dotClass}`} />
+                                  {row.label}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2 tabular-nums">{row.vendas}</td>
+                              <td className="py-2.5 px-2 font-semibold tabular-nums">
+                                {formatCurrency(row.faturamento)}
+                              </td>
+                              <td className="py-2.5 px-2 font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {formatCurrency(row.lucro)} ({formatPercent(row.margem)})
+                              </td>
+                              <td className="py-2.5 pl-2 text-right tabular-nums">
+                                {row.aReceber > 0 ? formatCurrency(row.aReceber) : '-'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+
         {/* Sanfona 1: Comparar Meses */}
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <button
