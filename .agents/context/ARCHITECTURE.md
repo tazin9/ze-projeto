@@ -20,10 +20,11 @@ Web Apps publicados no Google Apps Script redirecionam e respondem a `POST` simp
 Por isso:
 - O front-end **sempre** envia `fetch(webAppUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ pin, action, ... }) })`.
 - O Apps Script lê `e.postData.contents` e faz `JSON.parse(...)`.
-- Toda resposta retorna HTTP 200 com JSON `{ ok: boolean, ... }`. Erros de negócio ou PIN inválido retornam `{ ok: false, error: string }`.
+- Toda resposta retorna HTTP 200 com JSON `{ ok: boolean, ... }`. Erros de negócio ou PIN inválido retornam `{ ok: false, error: string }` (PIN errado inclui `remainingAttempts`; durante bloqueio: `{ ok: false, error, locked: true, retryAfterSeconds }`).
 
 ### Autenticação & Segredos
-- **`APP_PIN`**: armazenado em `PropertiesService.getScriptProperties()`. Validado no início de `doPost(e)`. Default provisório `'1234'` apenas até o usuário alterar nas Propriedades do Script.
+- **`APP_PIN`**: armazenado em `PropertiesService.getScriptProperties()`. Validado no início de `doPost(e)` (comparação em tempo constante via `safeEqual_`). **Sem PIN padrão:** se `APP_PIN` não existir, `doPost` responde erro pedindo para rodar `setupPlanilha()`, que gera um PIN aleatório de 8 dígitos (e só avisa no log se um PIN existente tiver < 6 caracteres).
+- **Limite de tentativas (`checkPin_`):** contador global de falhas no `CacheService` (chave `PIN_GUARD_STATE`, TTL 6h, atualizado sob `LockService`). 5 falhas → bloqueio de 5 min; cada falha após isso dobra o bloqueio até 60 min; acerto zera. Durante o bloqueio o PIN nem é avaliado. Global porque o Web App anônimo não expõe IP.
 - **`GEMINI_API_KEY`**: armazenada exclusivamente em `PropertiesService.getScriptProperties()` no Apps Script — **nunca** exposta no bundle JavaScript do front-end.
 
 ---

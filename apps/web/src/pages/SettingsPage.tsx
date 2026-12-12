@@ -251,6 +251,10 @@ export function SettingsPage() {
               placeholder="Mesmo APP_PIN configurado no script"
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Use um PIN com 6 ou mais dígitos. Após 5 tentativas erradas o acesso fica bloqueado
+              temporariamente.
+            </p>
           </div>
 
           <div className="sm:col-span-2">

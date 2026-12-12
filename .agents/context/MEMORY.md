@@ -28,7 +28,9 @@ Registro persistente das decisões de arquitetura, IDs reais do ambiente e detal
 
 3. **Autenticação Simples por PIN Compartilhado (`APP_PIN`):**
    - O Web App é implantado com `access: "ANYONE_ANONYMOUS"` para funcionar direto de qualquer celular/PWA sem OAuth complexo para o usuário final, protegido pelo `APP_PIN` validado no payload de cada `doPost`.
-   - `setupPlanilha()` define `'1234'` apenas se `APP_PIN` não existir ainda; usuários devem trocar em `Propriedades do Script`.
+   - Não há mais PIN padrão `'1234'` nem fallback: sem `APP_PIN`, `doPost` recusa tudo com erro de configuração. `setupPlanilha()` gera um PIN aleatório de 8 dígitos (via `Utilities.getUuid()`) se `APP_PIN` não existir e loga aviso se o PIN existente tiver < 6 caracteres.
+   - Força bruta: limite **global** de tentativas (`checkPin_` / `registerPinFailure_`) com estado no `CacheService` (`PIN_GUARD_STATE`, TTL 6h): 5 erros → 5 min de bloqueio, dobrando por erro até 60 min; acerto zera. É global (não por IP), então um atacante pode bloquear temporariamente o uso legítimo — trade-off aceito. O cache pode ser despejado antes do TTL (melhor esforço).
+   - Testes do `Code.gs` rodam no Vitest via `apps/web/src/test/appsScriptHarness.ts` (Code.gs num `vm` com mocks em memória de Sheets/Properties/Cache/Lock/Drive e relógio controlável).
 
 4. **Snapshot de Custo nas Vendas (`custo_unitario_snapshot`):**
    - O lucro de vendas antigas nunca deve mudar retroativamente quando novas compras alteram o `custo_medio` do produto. Por isso, `VendaItens` persiste `custo_unitario_snapshot` no momento da venda.

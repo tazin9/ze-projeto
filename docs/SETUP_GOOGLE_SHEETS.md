@@ -30,6 +30,7 @@ Este guia mostra o passo a passo completo para conectar o **CestaGestão** ao Go
    - Se aparecer o aviso *"O Google não verificou este app"*, clique em **Avançado** → **Acessar ... (não seguro)** → **Permitir**.
    - Isso concede as permissões de **Planilhas (Sheets)**, **Google Drive** (para organizar a pasta `Comprovantes`) e **Requisições externas** (para chamar a API do Gemini).
 4. Confira nos registros de execução (`Execuções`) que `setupPlanilha()` finalizou sem erros. Ela também verificará se a planilha está na pasta do Drive e criará a subpasta `Comprovantes` se ainda não existir.
+5. Se ainda não havia `APP_PIN` configurado, `setupPlanilha()` gera um **PIN aleatório de 8 dígitos** e o mostra no registro de execução (linha `AVISO DE SEGURANÇA: APP_PIN gerado automaticamente: "..."`). Anote esse PIN — ele é necessário para conectar o app. Se já existir um `APP_PIN` com menos de 6 caracteres, o registro mostra um aviso recomendando trocá-lo.
 
 ---
 
@@ -38,7 +39,9 @@ Este guia mostra o passo a passo completo para conectar o **CestaGestão** ao Go
 1. No editor do Apps Script, clique em **Configurações do Projeto** (ícone de engrenagem à esquerda).
 2. Role até a seção **Propriedades do script** e clique em **Editar propriedades do script**.
 3. Adicione/atualize as seguintes propriedades:
-   - **`APP_PIN`**: defina um PIN forte de acesso (ex.: `482910`). *A função `setupPlanilha()` define `'1234'` apenas como valor provisório caso ainda não exista — altere-o aqui antes de usar em produção.*
+   - **`APP_PIN`**: PIN de acesso ao app. Mantenha o PIN de 8 dígitos gerado pelo `setupPlanilha()` ou troque por outro de **6 ou mais dígitos** (evite sequências como `123456`). *Não existe mais PIN padrão: se `APP_PIN` não estiver configurado, o Web App recusa todas as requisições com a mensagem "APP_PIN não configurado no Apps Script".*
+   - **Limite de tentativas:** após 5 PINs errados seguidos o acesso fica bloqueado para todos por 5 minutos (dobrando a cada novo erro, até 60 minutos). Ao trocar o `APP_PIN`, atualize o PIN em todos os aparelhos logo em seguida, pois um aparelho com o PIN antigo conta como tentativa errada.
+     - **Proteção contra tentativas:** após **5 PINs errados seguidos** (contagem global, de qualquer aparelho), o acesso fica bloqueado por **5 minutos** — nem o PIN correto entra durante o bloqueio. Cada novo erro depois disso dobra o tempo (10, 20, 40 min), até no máximo **60 minutos**. Um acerto zera a contagem. Se você mesmo for bloqueado, basta esperar o tempo indicado na mensagem.
    - **`GEMINI_API_KEY`**: cole sua chave gratuita do Google AI Studio.
      - Para gerar a chave gratuitamente: acesse [Google AI Studio](https://aistudio.google.com/apikey), faça login com sua conta Google, clique em **Create API Key** e copie a chave gerada.
    - *(Opcional)* **`COMPANY_NAME`**: nome exibido na conexão (padrão: `CestaGestão`).
