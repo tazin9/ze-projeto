@@ -16,6 +16,7 @@ import type { ConsignmentSettlement, Supplier } from '../../types';
 import { KpiCard } from '../ui/KpiCard';
 import { DetailModal } from '../ui/DetailModal';
 import { StatusBadge } from '../ui/StatusBadge';
+import { ModalOverlay, MODAL_PANEL_SCROLL } from '../ui/ModalOverlay';
 
 const PAYMENT_OPTIONS = [
   { value: 'pix', label: 'Pix' },
@@ -479,10 +480,10 @@ function ModalShell({
   error: string | null;
 }) {
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">
+    <ModalOverlay onClose={onClose} zClassName="z-[60]">
       <form
         onSubmit={onSubmit}
-        className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+        className={`${MODAL_PANEL_SCROLL} w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900`}
       >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold">{title}</h2>
@@ -505,7 +506,7 @@ function ModalShell({
           </button>
         </div>
       </form>
-    </div>
+    </ModalOverlay>
   );
 }
 

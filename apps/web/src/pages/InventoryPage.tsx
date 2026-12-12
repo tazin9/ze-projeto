@@ -11,6 +11,7 @@ import type { Basket, BasketItem, Product } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { computeConsignedStockByProduct, withConsignedStock } from '../lib/consignment';
 import { DetailModal } from '../components/ui/DetailModal';
+import { ModalOverlay, MODAL_PANEL_SCROLL } from '../components/ui/ModalOverlay';
 
 export function InventoryPage() {
   const { snapshot, saveProduct, saveBasket, isSaving } = useApp();
@@ -417,14 +418,10 @@ export function InventoryPage() {
 
       {/* Product Modal */}
       {isProductModalOpen && editingProduct ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <ModalOverlay onClose={() => setIsProductModalOpen(false)}>
           <form
             onSubmit={handleProductSubmit}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${MODAL_PANEL_SCROLL} w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-bold">Cadastro de Produto</h2>
@@ -555,19 +552,15 @@ export function InventoryPage() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Basket Modal */}
       {isBasketModalOpen && editingBasket ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <ModalOverlay onClose={() => setIsBasketModalOpen(false)}>
           <form
             onSubmit={handleBasketSubmit}
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${MODAL_PANEL_SCROLL} w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-bold">Montar / Editar Cesta Básica</h2>
@@ -715,7 +708,7 @@ export function InventoryPage() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Detail Modal do Produto */}

@@ -33,6 +33,7 @@ import {
 import { ConsignmentEntryForm } from '../components/consignment/ConsignmentEntryForm';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { CityBadge } from '../components/ui/CityBadge';
+import { ModalOverlay, MODAL_PANEL_SCROLL } from '../components/ui/ModalOverlay';
 
 interface DraftLine {
   key: string;
@@ -1733,14 +1734,15 @@ export function EntryPage() {
       )}
 
       {quickDraft ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
+        <ModalOverlay
+          onClose={() => {
+            setQuickDraft(null);
+            setQuickModalLineKey(null);
+          }}
         >
           <form
             onSubmit={handleQuickCreateProduct}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${MODAL_PANEL_SCROLL} w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-bold">Cadastro Rápido de Produto</h2>
@@ -1846,7 +1848,7 @@ export function EntryPage() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );

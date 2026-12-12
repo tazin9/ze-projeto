@@ -20,6 +20,7 @@ import { useApp } from '../../context/AppContext';
 import type { NavTab } from '../../types';
 import { CityFrontSelector } from '../ui/CityFrontSelector';
 import { PinLockModal } from './PinLockModal';
+import { ModalOverlay } from '../ui/ModalOverlay';
 
 interface NavItem {
   id: NavTab;
@@ -243,15 +244,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Hidden Slide-out Drawer Menu (All Functions) */}
       {isDrawerOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex bg-slate-950/60 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Menu completo do aplicativo"
-          onClick={() => setIsDrawerOpen(false)}
-        >
+        <ModalOverlay onClose={() => setIsDrawerOpen(false)} closeOnBackdrop placement="left" ariaLabel="Menu completo do aplicativo">
           <div
-            className="flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="flex h-dvh w-72 outline-none max-w-[85vw] flex-col border-r border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-4 dark:border-slate-800">
@@ -291,7 +286,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             </div>
           </div>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       {/* Main Content */}
