@@ -144,6 +144,67 @@ export interface CreditInstallment {
   cidade: string;
 }
 
+/* ============================================================================
+ * Consignado: mercadoria pega do fornecedor e paga só depois de vendida
+ * ============================================================================ */
+
+export interface Supplier {
+  id: string;
+  nome: string;
+  telefone: string;
+  observacao: string;
+  ativo: boolean;
+  atualizadoEm: string;
+}
+
+export type ConsignmentMoveType = 'retirada' | 'venda' | 'devolucao' | 'ajuste' | 'estorno';
+
+/** Uma linha do livro de movimentos do consignado (aba ConsignadoMovimentos). */
+export interface ConsignmentMove {
+  id: string;
+  /** Id do lançamento (retirada/devolução/venda) que gerou a linha; usado na idempotência. */
+  registroId: string;
+  data: string; // YYYY-MM-DD
+  tipo: ConsignmentMoveType;
+  fornecedorId: string;
+  fornecedorNome: string;
+  produtoId: string;
+  produtoNome: string;
+  /** Positivo entra (retirada), negativo sai (venda, devolução). */
+  quantidade: number;
+  precoRepasse: number;
+  /** Só em vendas (e estornos): quantidade vendida × preço de repasse. */
+  valorDevido: number;
+  vendaId: string;
+  /** Retirada de origem. Numa retirada, é o próprio id. */
+  loteId: string;
+  observacao: string;
+}
+
+export type SettlementStatus = 'agendado' | 'parcial' | 'pago' | 'cancelado';
+
+/** Acerto com o fornecedor: pagamento agendado ou já feito (aba ConsignadoAcertos). */
+export interface ConsignmentSettlement {
+  id: string;
+  fornecedorId: string;
+  fornecedorNome: string;
+  dataPrevista: string;
+  valorPrevisto: number;
+  valorPago: number;
+  dataPagamento: string;
+  status: SettlementStatus;
+  formaPagamento: string;
+  observacao: string;
+}
+
+/**
+ * De qual estoque sai um item vendido:
+ * - 'auto': consignado primeiro (lote mais antigo), o que faltar sai do próprio (padrão);
+ * - 'proprio': só do estoque próprio;
+ * - 'fornecedor': consignado só do fornecedor indicado, o que faltar sai do próprio.
+ */
+export type StockSource = 'auto' | 'proprio' | 'fornecedor';
+
 export interface AppSnapshot {
   products: Product[];
   baskets: Basket[];
@@ -155,6 +216,9 @@ export interface AppSnapshot {
   installments: CreditInstallment[];
   clients: ClientRecord[];
   cities: CityConfig[];
+  suppliers: Supplier[];
+  consignmentMoves: ConsignmentMove[];
+  settlements: ConsignmentSettlement[];
 }
 
 export interface AppSettings {
@@ -231,9 +295,48 @@ export interface NewSaleInput {
     itemNome: string;
     quantidade: number;
     precoUnitario: number;
+    /** De qual estoque sai. Padrão: 'auto' (consignado primeiro). */
+    estoqueOrigem?: StockSource;
+    /** Obrigatório quando estoqueOrigem = 'fornecedor'. */
+    fornecedorId?: string;
   }>;
   parcelas?: Array<{
     dataPrevista: string;
     valorPrevisto: number;
   }>;
+}
+
+export interface NewConsignmentInput {
+  /** Id do lançamento, gerado no cliente (idempotência). */
+  id: string;
+  tipo: 'retirada' | 'devolucao';
+  data: string;
+  fornecedorId: string;
+  observacao: string;
+  items: Array<{
+    produtoId: string;
+    produtoNome: string;
+    quantidade: number;
+    /** Usado na retirada; na devolução o preço vem do lote. */
+    precoRepasse: number;
+  }>;
+}
+
+export interface ScheduleSettlementInput {
+  id: string;
+  fornecedorId: string;
+  dataPrevista: string;
+  valorPrevisto: number;
+  observacao: string;
+}
+
+export interface PaySettlementInput {
+  /** Id de um acerto agendado, ou um id novo para pagamento direto. */
+  id: string;
+  fornecedorId: string;
+  /** Total pago neste acerto (valor absoluto, não soma ao anterior). */
+  valorPago: number;
+  dataPagamento: string;
+  formaPagamento: string;
+  observacao: string;
 }

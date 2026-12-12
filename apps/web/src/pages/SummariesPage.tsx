@@ -27,6 +27,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useApp } from '../context/AppContext';
+import { withConsignedStock } from '../lib/consignment';
 import {
   calculateBasketCost,
   calculateBuildableBaskets,
@@ -300,7 +301,11 @@ export function SummariesPage() {
       ? calculateBasketCost(b.id, snapshot.basketItems, snapshot.products)
       : 0;
     const buildable = b
-      ? calculateBuildableBaskets(b.id, snapshot.basketItems, snapshot.products)
+      ? calculateBuildableBaskets(
+          b.id,
+          snapshot.basketItems,
+          withConsignedStock(snapshot.products, snapshot.consignmentMoves)
+        )
       : 0;
     return { kind: 'cesta' as const, basket: b, cost, buildable };
   }, [modalState, snapshot.basketItems, snapshot.baskets, snapshot.products]);

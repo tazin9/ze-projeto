@@ -333,6 +333,9 @@ describe('Modo demo: mesma regra de parcelas e pagamento por diferença', () => 
     installments: [],
     clients: [],
     cities: DEFAULT_CITIES,
+    suppliers: [],
+    consignmentMoves: [],
+    settlements: [],
   };
 
   const fiadoInput: NewSaleInput = {

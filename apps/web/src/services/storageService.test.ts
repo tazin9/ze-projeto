@@ -305,6 +305,8 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
           item_nome: 'Cesta M',
           quantidade: 1,
           preco_unitario: 138,
+          origem_estoque: 'auto',
+          fornecedor_id: '',
         },
       ],
       installments: [
@@ -353,6 +355,9 @@ describe('Mapeamento snake_case (Apps Script) <-> camelCase (Front-end)', () => 
         },
       ],
       cities: DEFAULT_CITIES,
+      suppliers: [],
+      consignmentMoves: [],
+      settlements: [],
     };
 
     // Bloqueia duplicata com mesmo nome na mesma cidade

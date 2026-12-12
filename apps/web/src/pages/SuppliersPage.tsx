@@ -10,6 +10,7 @@ import { KpiCard } from '../components/ui/KpiCard';
 import { EmptyState } from '../components/ui/EmptyState';
 import { DetailModal } from '../components/ui/DetailModal';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { ConsignmentPanel } from '../components/consignment/ConsignmentPanel';
 
 type SupplierSort = 'total' | 'count' | 'recent';
 
@@ -52,9 +53,13 @@ export function SuppliersPage() {
           Fornecedores
         </h1>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Veja de quem você compra mais, custos médios pagos e histórico de notas.
+          Consignado por fornecedor, compras de estoque próprio e histórico de notas.
         </p>
       </div>
+
+      <ConsignmentPanel />
+
+      <h2 className="pt-2 text-base font-bold text-slate-900 dark:text-slate-50">Compras (estoque próprio)</h2>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <KpiCard

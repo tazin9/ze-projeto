@@ -133,6 +133,47 @@ const SHEET_SCHEMAS = {
     numericFields: [],
     booleanFields: ['ativa'],
   },
+  Fornecedores: {
+    headers: ['id', 'nome', 'telefone', 'observacao', 'ativo', 'atualizado_em'],
+    numericFields: [],
+    booleanFields: ['ativo'],
+  },
+  ConsignadoMovimentos: {
+    headers: [
+      'id',
+      'registro_id',
+      'data',
+      'tipo',
+      'fornecedor_id',
+      'fornecedor_nome',
+      'produto_id',
+      'produto_nome',
+      'quantidade',
+      'preco_repasse',
+      'valor_devido',
+      'venda_id',
+      'lote_id',
+      'observacao',
+    ],
+    numericFields: ['quantidade', 'preco_repasse', 'valor_devido'],
+    booleanFields: [],
+  },
+  ConsignadoAcertos: {
+    headers: [
+      'id',
+      'fornecedor_id',
+      'fornecedor_nome',
+      'data_prevista',
+      'valor_previsto',
+      'valor_pago',
+      'data_pagamento',
+      'status',
+      'forma_pagamento',
+      'observacao',
+    ],
+    numericFields: ['valor_previsto', 'valor_pago'],
+    booleanFields: [],
+  },
 };
 
 /**
@@ -299,6 +340,21 @@ function doPost(e) {
 
       case 'saveCities':
         return jsonResponse_(handleSaveCities_(ss, payload));
+
+      case 'saveSupplier':
+        return jsonResponse_(handleSaveSupplier_(ss, payload));
+
+      case 'recordConsignment':
+        return jsonResponse_(handleRecordConsignment_(ss, payload));
+
+      case 'scheduleSettlement':
+        return jsonResponse_(handleScheduleSettlement_(ss, payload));
+
+      case 'paySettlement':
+        return jsonResponse_(handlePaySettlement_(ss, payload));
+
+      case 'cancelSettlement':
+        return jsonResponse_(handleCancelSettlement_(ss, payload));
 
       case 'extractFromImage':
         return jsonResponse_(handleExtractFromImage_(ss, payload, props));
@@ -729,6 +785,10 @@ function handleRecordSale_(ss, payload) {
       basketRecipeMap[bi.cesta_id].push(bi);
     });
 
+    // Consignado: lotes (retiradas) com saldo; a venda baixa deles antes do estoque próprio.
+    const consignmentLots = buildConsignmentLots_(readOptionalSheetObjects_(ss, 'ConsignadoMovimentos'));
+    const consignmentMoveRows = [];
+
     const nowIso = new Date().toISOString();
     const saleId = String(sale.id || '').trim() || generateId_('venda');
     const saleDate = normalizeDateString_(sale.data || nowIso.slice(0, 10));
@@ -736,6 +796,47 @@ function handleRecordSale_(ss, payload) {
     let computedTotal = 0;
     let computedCostTotal = 0;
     const saleItemRows = [];
+
+    // Tira `needQty` do produto: consignado primeiro (conforme a origem escolhida), o resto do
+    // próprio. Retorna o custo total dessa parte (repasse + custo médio).
+    function drawProductStock_(prod, needQty, origem, fornecedorId) {
+      let ownQty = needQty;
+      let cost = 0;
+      if (origem !== 'proprio') {
+        const res = allocateConsignment_(
+          consignmentLots,
+          prod.id,
+          needQty,
+          origem === 'fornecedor' ? fornecedorId : ''
+        );
+        ownQty = res.remaining;
+        res.allocations.forEach(function (a) {
+          cost += a.quantidade * toNumber_(a.lot.preco_repasse, 0);
+          consignmentMoveRows.push({
+            id: generateId_('cmov'),
+            registro_id: saleId,
+            data: saleDate,
+            tipo: 'venda',
+            fornecedor_id: a.lot.fornecedor_id,
+            fornecedor_nome: a.lot.fornecedor_nome,
+            produto_id: prod.id,
+            produto_nome: prod.nome,
+            quantidade: -round4_(a.quantidade),
+            preco_repasse: round2_(toNumber_(a.lot.preco_repasse, 0)),
+            valor_devido: round2_(a.quantidade * toNumber_(a.lot.preco_repasse, 0)),
+            venda_id: saleId,
+            lote_id: a.lot.lote_id,
+            observacao: '',
+          });
+        });
+      }
+      cost += ownQty * toNumber_(prod.custo_medio, 0);
+      if (ownQty > 0) {
+        prod.estoque_atual = round4_(toNumber_(prod.estoque_atual, 0) - ownQty);
+        prod.atualizado_em = nowIso;
+      }
+      return cost;
+    }
 
     items.forEach(function (item) {
       const tipo = String(item.tipo || 'produto').trim().toLowerCase();
@@ -748,6 +849,12 @@ function handleRecordSale_(ss, payload) {
 
       let itemName = String(item.item_nome || '').trim();
       let costSnapshot = 0;
+      let lineCost = 0;
+      const origemEstoque = normalizeStockSource_(item.origem_estoque);
+      const itemFornecedorId = String(item.fornecedor_id || '').trim();
+      if (origemEstoque === 'fornecedor' && !itemFornecedorId) {
+        throw new Error('Escolha o fornecedor do consignado para o item: ' + itemId);
+      }
 
       if (tipo === 'cesta') {
         const basket = basketById[itemId];
@@ -763,9 +870,7 @@ function handleRecordSale_(ss, payload) {
             throw new Error('Produto componente da cesta não encontrado: ' + comp.produto_id);
           }
           const deductQty = toNumber_(comp.quantidade, 0) * qty;
-          costSnapshot += toNumber_(comp.quantidade, 0) * toNumber_(prod.custo_medio, 0);
-          prod.estoque_atual = round4_(toNumber_(prod.estoque_atual, 0) - deductQty);
-          prod.atualizado_em = nowIso;
+          lineCost += drawProductStock_(prod, deductQty, origemEstoque, itemFornecedorId);
         });
       } else {
         const prod = productById[itemId];
@@ -773,17 +878,16 @@ function handleRecordSale_(ss, payload) {
           throw new Error('Produto não encontrado na venda: ' + itemId);
         }
         itemName = itemName || prod.nome;
-        costSnapshot = toNumber_(prod.custo_medio, 0);
-        prod.estoque_atual = round4_(toNumber_(prod.estoque_atual, 0) - qty);
-        prod.atualizado_em = nowIso;
+        lineCost = drawProductStock_(prod, qty, origemEstoque, itemFornecedorId);
       }
+      costSnapshot = lineCost / qty;
 
       const unitPrice = toNumber_(item.preco_unitario, 0);
       const subtotal =
         item.subtotal !== undefined && item.subtotal !== null
           ? round2_(toNumber_(item.subtotal, qty * unitPrice))
           : round2_(qty * unitPrice);
-      const itemCostTotal = round2_(qty * costSnapshot);
+      const itemCostTotal = round2_(lineCost);
       const profitItem = round2_(subtotal - itemCostTotal);
 
       computedTotal += subtotal;
@@ -1001,6 +1105,14 @@ function handleRecordSale_(ss, payload) {
       appendRowsBatch_(installmentsSheet, SHEET_SCHEMAS.FiadoParcelas.headers, installmentRows);
     }
     rewriteSheetRows_(productsSheet, SHEET_SCHEMAS.Produtos.headers, products);
+    if (consignmentMoveRows.length > 0) {
+      const movesSheet = getOrCreateSheetWithSchema_(
+        ss,
+        'ConsignadoMovimentos',
+        SHEET_SCHEMAS.ConsignadoMovimentos
+      );
+      appendRowsBatch_(movesSheet, SHEET_SCHEMAS.ConsignadoMovimentos.headers, consignmentMoveRows);
+    }
 
     return {
       ok: true,
@@ -1270,6 +1382,383 @@ function handleSaveClient_(ss, payload) {
       client: clientObj,
       data: readAllData_(ss),
     };
+  });
+}
+
+/* ============================================================================
+ * Consignado (fornecedores, retiradas, devoluções e acertos)
+ * Regras espelhadas em apps/web/src/lib/consignment.ts.
+ * ============================================================================ */
+
+function normalizeStockSource_(val) {
+  const raw = String(val || '').trim().toLowerCase();
+  return raw === 'proprio' || raw === 'fornecedor' ? raw : 'auto';
+}
+
+/** Lotes = retiradas, com o saldo que ainda está com o cliente, do mais antigo para o mais novo. */
+function buildConsignmentLots_(moves) {
+  const lots = [];
+  const byId = {};
+  moves.forEach(function (m, idx) {
+    if (String(m.tipo) !== 'retirada') return;
+    const loteId = String(m.lote_id || m.id);
+    const lot = {
+      lote_id: loteId,
+      fornecedor_id: String(m.fornecedor_id || ''),
+      fornecedor_nome: String(m.fornecedor_nome || ''),
+      produto_id: String(m.produto_id || ''),
+      produto_nome: String(m.produto_nome || ''),
+      data: String(m.data || ''),
+      preco_repasse: toNumber_(m.preco_repasse, 0),
+      saldo: toNumber_(m.quantidade, 0),
+      ordem: idx,
+    };
+    byId[loteId] = lot;
+    lots.push(lot);
+  });
+  moves.forEach(function (m) {
+    if (String(m.tipo) === 'retirada') return;
+    const lot = byId[String(m.lote_id || '')];
+    if (lot) lot.saldo = round4_(lot.saldo + toNumber_(m.quantidade, 0));
+  });
+  lots.sort(function (a, b) {
+    if (a.data === b.data) return a.ordem - b.ordem;
+    return a.data < b.data ? -1 : 1;
+  });
+  return lots;
+}
+
+/** Baixa `qty` do produto dos lotes com saldo (altera lot.saldo). */
+function allocateConsignment_(lots, produtoId, qty, fornecedorId) {
+  let remaining = qty;
+  const allocations = [];
+  for (var i = 0; i < lots.length; i++) {
+    if (remaining <= 1e-9) break;
+    const lot = lots[i];
+    if (lot.produto_id !== produtoId || lot.saldo <= 1e-9) continue;
+    if (fornecedorId && lot.fornecedor_id !== fornecedorId) continue;
+    const take = Math.min(lot.saldo, remaining);
+    lot.saldo = round4_(lot.saldo - take);
+    remaining = round4_(remaining - take);
+    allocations.push({ lot: lot, quantidade: round4_(take) });
+  }
+  return { allocations: allocations, remaining: Math.max(0, remaining) };
+}
+
+/** Quanto foi gerado de dívida (vendas) e pago (acertos) a um fornecedor. */
+function computeSupplierBalance_(moves, settlements, fornecedorId) {
+  let devido = 0;
+  let pago = 0;
+  let agendado = 0;
+  moves.forEach(function (m) {
+    if (String(m.fornecedor_id) === fornecedorId) devido += toNumber_(m.valor_devido, 0);
+  });
+  settlements.forEach(function (s) {
+    if (String(s.fornecedor_id) !== fornecedorId || String(s.status) === 'cancelado') return;
+    const paid = toNumber_(s.valor_pago, 0);
+    pago += paid;
+    agendado += Math.max(0, toNumber_(s.valor_previsto, 0) - paid);
+  });
+  return { devido: round2_(devido), pago: round2_(pago), deve: round2_(devido - pago), agendado: round2_(agendado) };
+}
+
+function resolveSettlementStatus_(previsto, pago, current) {
+  if (current === 'cancelado') return 'cancelado';
+  if (pago > 0 && pago >= previsto - 0.01) return 'pago';
+  if (pago > 0) return 'parcial';
+  return 'agendado';
+}
+
+function formatMoneyBR_(n) {
+  return round2_(n).toFixed(2).replace('.', ',');
+}
+
+function findSupplier_(ss, fornecedorId) {
+  const sheet = getOrCreateSheetWithSchema_(ss, 'Fornecedores', SHEET_SCHEMAS.Fornecedores);
+  const suppliers = readSheetObjects_(sheet, SHEET_SCHEMAS.Fornecedores);
+  const found = suppliers.find(function (s) {
+    return s.id === fornecedorId;
+  });
+  if (!found) throw new Error('Fornecedor não encontrado: ' + fornecedorId);
+  return found;
+}
+
+function handleSaveSupplier_(ss, payload) {
+  const input = payload.supplier || {};
+  const nome = String(input.nome || '').trim();
+  if (!nome) return { ok: false, error: 'Nome do fornecedor é obrigatório.' };
+
+  return withScriptLock_(function () {
+    const sheet = getOrCreateSheetWithSchema_(ss, 'Fornecedores', SHEET_SCHEMAS.Fornecedores);
+    const rows = readSheetObjects_(sheet, SHEET_SCHEMAS.Fornecedores);
+    const id = String(input.id || '').trim() || generateId_('forn');
+    const duplicate = rows.find(function (r) {
+      return r.id !== id && String(r.nome || '').trim().toLowerCase() === nome.toLowerCase();
+    });
+    if (duplicate) return { ok: false, error: 'Já existe um fornecedor chamado "' + nome + '".' };
+
+    const obj = {
+      id: id,
+      nome: nome,
+      telefone: String(input.telefone || '').trim(),
+      observacao: String(input.observacao || '').trim(),
+      ativo: input.ativo === undefined ? true : toBoolean_(input.ativo),
+      atualizado_em: new Date().toISOString(),
+    };
+    const idx = rows.findIndex(function (r) {
+      return r.id === id;
+    });
+    if (idx >= 0) {
+      sheet
+        .getRange(idx + 2, 1, 1, SHEET_SCHEMAS.Fornecedores.headers.length)
+        .setValues([objectToRow_(obj, SHEET_SCHEMAS.Fornecedores.headers)]);
+    } else {
+      appendRowsBatch_(sheet, SHEET_SCHEMAS.Fornecedores.headers, [obj]);
+    }
+    return { ok: true, supplierId: id, data: readAllData_(ss) };
+  });
+}
+
+/** Retirada (pegou do fornecedor) ou devolução (devolveu a sobra). Idempotente pelo id do lançamento. */
+function handleRecordConsignment_(ss, payload) {
+  const entry = payload.entry || {};
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  const tipo = String(entry.tipo || '').trim();
+  const registroId = String(entry.id || '').trim();
+  const fornecedorId = String(entry.fornecedor_id || '').trim();
+
+  if (tipo !== 'retirada' && tipo !== 'devolucao') {
+    return { ok: false, error: 'Tipo de lançamento do consignado inválido: ' + tipo };
+  }
+  if (!registroId) return { ok: false, error: 'Lançamento sem id.' };
+  if (!fornecedorId) return { ok: false, error: 'Escolha o fornecedor.' };
+  if (items.length === 0) return { ok: false, error: 'Adicione ao menos um item.' };
+
+  return withScriptLock_(function () {
+    const movesSheet = getOrCreateSheetWithSchema_(ss, 'ConsignadoMovimentos', SHEET_SCHEMAS.ConsignadoMovimentos);
+    const moves = readSheetObjects_(movesSheet, SHEET_SCHEMAS.ConsignadoMovimentos);
+    const already = moves.some(function (m) {
+      return m.registro_id === registroId;
+    });
+    if (already) return { ok: true, duplicate: true, data: readAllData_(ss) };
+
+    const supplier = findSupplier_(ss, fornecedorId);
+    const products = readSheetObjects_(getRequiredSheet_(ss, 'Produtos'), SHEET_SCHEMAS.Produtos);
+    const productById = indexById_(products, 'id');
+    const data = normalizeDateString_(entry.data || new Date().toISOString().slice(0, 10));
+    const observacao = String(entry.observacao || '').trim();
+    const lots = buildConsignmentLots_(moves);
+    const newRows = [];
+
+    items.forEach(function (item) {
+      const produtoId = String(item.produto_id || '').trim();
+      const prod = productById[produtoId];
+      if (!prod) throw new Error('Produto não encontrado: ' + produtoId);
+      const qty = toNumber_(item.quantidade, 0);
+      if (qty <= 0) throw new Error('Quantidade inválida para ' + prod.nome + '.');
+
+      if (tipo === 'retirada') {
+        const preco = toNumber_(item.preco_repasse, 0);
+        if (preco <= 0) throw new Error('Informe o preço de repasse de ' + prod.nome + '.');
+        const id = generateId_('cmov');
+        newRows.push({
+          id: id,
+          registro_id: registroId,
+          data: data,
+          tipo: 'retirada',
+          fornecedor_id: supplier.id,
+          fornecedor_nome: supplier.nome,
+          produto_id: prod.id,
+          produto_nome: prod.nome,
+          quantidade: round4_(qty),
+          preco_repasse: round2_(preco),
+          valor_devido: 0,
+          venda_id: '',
+          lote_id: id,
+          observacao: observacao,
+        });
+        return;
+      }
+
+      const res = allocateConsignment_(lots, prod.id, qty, supplier.id);
+      if (res.remaining > 1e-9) {
+        throw new Error(
+          'Não dá para devolver ' + qty + ' de ' + prod.nome + ': só ' + round4_(qty - res.remaining) +
+            ' está consignado com ' + supplier.nome + '.'
+        );
+      }
+      res.allocations.forEach(function (a) {
+        newRows.push({
+          id: generateId_('cmov'),
+          registro_id: registroId,
+          data: data,
+          tipo: 'devolucao',
+          fornecedor_id: supplier.id,
+          fornecedor_nome: supplier.nome,
+          produto_id: prod.id,
+          produto_nome: prod.nome,
+          quantidade: -a.quantidade,
+          preco_repasse: round2_(a.lot.preco_repasse),
+          valor_devido: 0,
+          venda_id: '',
+          lote_id: a.lot.lote_id,
+          observacao: observacao,
+        });
+      });
+    });
+
+    appendRowsBatch_(movesSheet, SHEET_SCHEMAS.ConsignadoMovimentos.headers, newRows);
+    return { ok: true, data: readAllData_(ss) };
+  });
+}
+
+/** Agenda um acerto: o cliente escolhe a data e o valor que vai pagar ao fornecedor. */
+function handleScheduleSettlement_(ss, payload) {
+  const input = payload.settlement || {};
+  const id = String(input.id || '').trim();
+  const fornecedorId = String(input.fornecedor_id || '').trim();
+  const valor = round2_(toNumber_(input.valor_previsto, 0));
+  if (!id) return { ok: false, error: 'Acerto sem id.' };
+  if (!fornecedorId) return { ok: false, error: 'Escolha o fornecedor.' };
+  if (!(valor > 0)) return { ok: false, error: 'O valor do acerto precisa ser maior que zero.' };
+
+  return withScriptLock_(function () {
+    const sheet = getOrCreateSheetWithSchema_(ss, 'ConsignadoAcertos', SHEET_SCHEMAS.ConsignadoAcertos);
+    if (sheetHasId_(sheet, id)) return { ok: true, duplicate: true, data: readAllData_(ss) };
+
+    const supplier = findSupplier_(ss, fornecedorId);
+    const balance = computeSupplierBalance_(
+      readOptionalSheetObjects_(ss, 'ConsignadoMovimentos'),
+      readSheetObjects_(sheet, SHEET_SCHEMAS.ConsignadoAcertos),
+      fornecedorId
+    );
+    const livre = round2_(balance.deve - balance.agendado);
+    if (valor > livre + 0.01) {
+      return {
+        ok: false,
+        error:
+          livre > 0.01
+            ? 'Só falta agendar ' + formatMoneyBR_(livre) + ' para este fornecedor.'
+            : 'Não há valor devido sem data para agendar com este fornecedor.',
+      };
+    }
+
+    appendRowsBatch_(sheet, SHEET_SCHEMAS.ConsignadoAcertos.headers, [
+      {
+        id: id,
+        fornecedor_id: supplier.id,
+        fornecedor_nome: supplier.nome,
+        data_prevista: normalizeDateString_(input.data_prevista || new Date().toISOString().slice(0, 10)),
+        valor_previsto: valor,
+        valor_pago: 0,
+        data_pagamento: '',
+        status: 'agendado',
+        forma_pagamento: '',
+        observacao: String(input.observacao || '').trim(),
+      },
+    ]);
+    return { ok: true, data: readAllData_(ss) };
+  });
+}
+
+/**
+ * Pagamento ao fornecedor. Se o id for de um acerto agendado, grava o total pago nele
+ * (valor absoluto, então reenviar não soma duas vezes); senão cria um acerto já pago.
+ */
+function handlePaySettlement_(ss, payload) {
+  const input = payload.settlement || {};
+  const id = String(input.id || '').trim();
+  const fornecedorId = String(input.fornecedor_id || '').trim();
+  const valorPago = round2_(toNumber_(input.valor_pago, 0));
+  if (!id) return { ok: false, error: 'Pagamento sem id.' };
+  if (!(valorPago > 0)) return { ok: false, error: 'O valor pago precisa ser maior que zero.' };
+
+  return withScriptLock_(function () {
+    const sheet = getOrCreateSheetWithSchema_(ss, 'ConsignadoAcertos', SHEET_SCHEMAS.ConsignadoAcertos);
+    const settlements = readSheetObjects_(sheet, SHEET_SCHEMAS.ConsignadoAcertos);
+    const idx = settlements.findIndex(function (s) {
+      return s.id === id;
+    });
+    const existing = idx >= 0 ? settlements[idx] : null;
+    if (existing && existing.status === 'cancelado') {
+      return { ok: false, error: 'Este acerto foi cancelado.' };
+    }
+    const targetSupplierId = existing ? String(existing.fornecedor_id) : fornecedorId;
+    if (!targetSupplierId) return { ok: false, error: 'Escolha o fornecedor.' };
+
+    const pagoAntes = existing ? toNumber_(existing.valor_pago, 0) : 0;
+    if (existing && Math.abs(pagoAntes - valorPago) < 0.005) {
+      return { ok: true, duplicate: true, data: readAllData_(ss) };
+    }
+    const balance = computeSupplierBalance_(
+      readOptionalSheetObjects_(ss, 'ConsignadoMovimentos'),
+      settlements,
+      targetSupplierId
+    );
+    if (round2_(valorPago - pagoAntes) > balance.deve + 0.01) {
+      return {
+        ok: false,
+        error: 'O pagamento passa do que é devido ao fornecedor (deve ' + formatMoneyBR_(balance.deve) + ').',
+      };
+    }
+
+    const dataPagamento = normalizeDateString_(input.data_pagamento || new Date().toISOString().slice(0, 10));
+    const formaPagamento = String(input.forma_pagamento || '').trim();
+    const observacao = String(input.observacao || '').trim();
+
+    if (existing) {
+      const previsto = Math.max(toNumber_(existing.valor_previsto, 0), valorPago);
+      existing.valor_previsto = round2_(previsto);
+      existing.valor_pago = valorPago;
+      existing.data_pagamento = dataPagamento;
+      existing.status = resolveSettlementStatus_(previsto, valorPago, existing.status);
+      if (formaPagamento) existing.forma_pagamento = formaPagamento;
+      if (observacao) existing.observacao = observacao;
+      sheet
+        .getRange(idx + 2, 1, 1, SHEET_SCHEMAS.ConsignadoAcertos.headers.length)
+        .setValues([objectToRow_(existing, SHEET_SCHEMAS.ConsignadoAcertos.headers)]);
+    } else {
+      const supplier = findSupplier_(ss, targetSupplierId);
+      appendRowsBatch_(sheet, SHEET_SCHEMAS.ConsignadoAcertos.headers, [
+        {
+          id: id,
+          fornecedor_id: supplier.id,
+          fornecedor_nome: supplier.nome,
+          data_prevista: dataPagamento,
+          valor_previsto: valorPago,
+          valor_pago: valorPago,
+          data_pagamento: dataPagamento,
+          status: 'pago',
+          forma_pagamento: formaPagamento,
+          observacao: observacao,
+        },
+      ]);
+    }
+    return { ok: true, data: readAllData_(ss) };
+  });
+}
+
+/** Cancela um acerto agendado que ainda não teve pagamento. */
+function handleCancelSettlement_(ss, payload) {
+  const id = String((payload.settlement && payload.settlement.id) || payload.id || '').trim();
+  if (!id) return { ok: false, error: 'Acerto sem id.' };
+  return withScriptLock_(function () {
+    const sheet = getOrCreateSheetWithSchema_(ss, 'ConsignadoAcertos', SHEET_SCHEMAS.ConsignadoAcertos);
+    const settlements = readSheetObjects_(sheet, SHEET_SCHEMAS.ConsignadoAcertos);
+    const idx = settlements.findIndex(function (s) {
+      return s.id === id;
+    });
+    if (idx < 0) return { ok: false, error: 'Acerto não encontrado.' };
+    const s = settlements[idx];
+    if (s.status === 'cancelado') return { ok: true, duplicate: true, data: readAllData_(ss) };
+    if (toNumber_(s.valor_pago, 0) > 0) {
+      return { ok: false, error: 'Este acerto já tem pagamento e não pode ser cancelado.' };
+    }
+    s.status = 'cancelado';
+    sheet
+      .getRange(idx + 2, 1, 1, SHEET_SCHEMAS.ConsignadoAcertos.headers.length)
+      .setValues([objectToRow_(s, SHEET_SCHEMAS.ConsignadoAcertos.headers)]);
+    return { ok: true, data: readAllData_(ss) };
   });
 }
 
@@ -1566,7 +2055,16 @@ function readAllData_(ss) {
     installments: readSheetObjects_(getRequiredSheet_(ss, 'FiadoParcelas'), SHEET_SCHEMAS.FiadoParcelas),
     clients: clientsSheet ? readSheetObjects_(clientsSheet, SHEET_SCHEMAS.Clientes) : [],
     cities: cities,
+    suppliers: readOptionalSheetObjects_(ss, 'Fornecedores'),
+    consignmentMoves: readOptionalSheetObjects_(ss, 'ConsignadoMovimentos'),
+    settlements: readOptionalSheetObjects_(ss, 'ConsignadoAcertos'),
   };
+}
+
+/** Lê uma aba que pode ainda não existir (planilhas criadas antes do consignado). */
+function readOptionalSheetObjects_(ss, name) {
+  const sheet = getOptionalSheet_(ss, name);
+  return sheet ? readSheetObjects_(sheet, SHEET_SCHEMAS[name]) : [];
 }
 
 function getOptionalSheet_(ss, name) {

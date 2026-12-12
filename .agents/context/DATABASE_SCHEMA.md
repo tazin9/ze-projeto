@@ -172,3 +172,66 @@ Lista sincronizada das frentes de atendimento (pré-populada com Cássia, Ibirac
 | 2 | `nome` | `string` | Nome da cidade/frente |
 | 3 | `cor` | `string` | Cor da tag (`emerald`, `blue`, `amber`, `purple`, `rose`, `teal`, `indigo`, `slate`) |
 | 4 | `ativa` | `boolean` | `true` se visível no seletor global de frentes |
+
+---
+
+## 11. `Fornecedores`
+
+Cadastro de fornecedores com ID único (usado pelo consignado). As compras continuam guardando o nome em texto livre.
+
+| Ordem | Coluna | Tipo JSON | Descrição |
+| :---: | :--- | :--- | :--- |
+| 1 | `id` | `string` | Identificador único (ex.: `forn_...`) |
+| 2 | `nome` | `string` | Nome do fornecedor (único, sem diferenciar maiúsculas) |
+| 3 | `telefone` | `string` | Telefone / WhatsApp |
+| 4 | `observacao` | `string` | Observações |
+| 5 | `ativo` | `boolean` | `false` para arquivar sem apagar |
+| 6 | `atualizado_em` | `string` | Timestamp ISO 8601 da última alteração |
+
+---
+
+## 12. `ConsignadoMovimentos`
+
+Livro de movimentos do estoque consignado. Saldos ("está comigo") e dívidas ("deve") são sempre somas desta aba. Cada `retirada` é um lote com preço de repasse fixo; vendas e devoluções baixam do lote mais antigo primeiro.
+
+| Ordem | Coluna | Tipo JSON | Descrição |
+| :---: | :--- | :--- | :--- |
+| 1 | `id` | `string` | Identificador único (ex.: `cmov_...`) |
+| 2 | `registro_id` | `string` | Id do lançamento que gerou a linha (retirada/devolução ou `Vendas.id`); usado na idempotência |
+| 3 | `data` | `string` | Data do movimento (`YYYY-MM-DD`) |
+| 4 | `tipo` | `string` | `retirada`, `venda`, `devolucao`, `ajuste` ou `estorno` |
+| 5 | `fornecedor_id` | `string` | FK → `Fornecedores.id` |
+| 6 | `fornecedor_nome` | `string` | Snapshot do nome |
+| 7 | `produto_id` | `string` | FK → `Produtos.id` |
+| 8 | `produto_nome` | `string` | Snapshot do nome |
+| 9 | `quantidade` | `number` | Positivo entra (retirada), negativo sai (venda, devolução) |
+| 10 | `preco_repasse` | `number` | Preço fixo combinado por unidade |
+| 11 | `valor_devido` | `number` | Só em `venda`: `|quantidade| * preco_repasse` |
+| 12 | `venda_id` | `string` | FK → `Vendas.id` quando `tipo = venda` |
+| 13 | `lote_id` | `string` | Retirada de origem (na retirada é o próprio `id`) |
+| 14 | `observacao` | `string` | Observações |
+
+---
+
+## 13. `ConsignadoAcertos`
+
+Pagamentos ao fornecedor do consignado, agendados (data escolhida pelo usuário) ou já feitos.
+
+| Ordem | Coluna | Tipo JSON | Descrição |
+| :---: | :--- | :--- | :--- |
+| 1 | `id` | `string` | Identificador único gerado no cliente (`acerto_...` / `pgto_...`) |
+| 2 | `fornecedor_id` | `string` | FK → `Fornecedores.id` |
+| 3 | `fornecedor_nome` | `string` | Snapshot do nome |
+| 4 | `data_prevista` | `string` | Data escolhida para pagar |
+| 5 | `valor_previsto` | `number` | Valor que pretende pagar |
+| 6 | `valor_pago` | `number` | Total pago neste acerto (gravado como valor absoluto) |
+| 7 | `data_pagamento` | `string` | Data do último pagamento |
+| 8 | `status` | `string` | `agendado`, `parcial`, `pago` ou `cancelado` |
+| 9 | `forma_pagamento` | `string` | `pix`, `dinheiro`, `transferencia`, `outro` |
+| 10 | `observacao` | `string` | Observações |
+
+**Regras do consignado (Code.gs e `apps/web/src/lib/consignment.ts`):**
+- `Produtos.estoque_atual` e `custo_medio` referem-se só ao estoque **próprio**. O consignado não entra no custo médio.
+- Na venda, cada item sai por padrão do consignado (lote mais antigo) e o que faltar do próprio. O item pode pedir `origem_estoque = 'proprio'` ou `'fornecedor'` (+ `fornecedor_id`).
+- O custo da linha (`custo_unitario_snapshot`) mistura preço de repasse (parte consignada) e custo médio (parte própria). O lucro é reconhecido na venda; pagar o acerto não é despesa.
+- Agendar acerto não pode passar do que é devido e ainda não tem data; pagar não pode passar do devido.
