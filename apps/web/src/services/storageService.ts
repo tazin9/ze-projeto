@@ -24,9 +24,12 @@ import type {
 import {
   applyInstallmentPayment,
   applyPurchaseToProducts,
+  applyInstallmentDeltaToSalePaid,
   applySaleToProducts,
   computeInstallmentStatus,
+  resolveSalePaymentStatus,
   roundMoney,
+  validateInstallmentPlan,
 } from '../lib/calculations';
 import {
   AVAILABLE_CITY_COLORS,
@@ -634,14 +637,19 @@ export async function persistSale(
     );
 
     const isFiado = input.formaPagamento === 'fiado';
+    if (isFiado && input.valorPagoInicial < 0) {
+      throw new Error('O valor pago (entrada) não pode ser negativo.');
+    }
     const valorPago = isFiado
       ? roundMoney(Math.min(valorTotal, input.valorPagoInicial))
       : valorTotal;
-    let statusPagamento: SalePaymentStatus = 'pago';
-    if (isFiado) {
-      if (valorPago <= 0) statusPagamento = 'pendente';
-      else if (valorPago + 0.01 < valorTotal) statusPagamento = 'parcial';
+    // Mesma regra do Code.gs: parcelas precisam fechar com o saldo (total − entrada).
+    const installmentsError = validateInstallmentPlan(valorTotal, valorPago, input.parcelas ?? []);
+    if (installmentsError) {
+      throw new Error(installmentsError);
     }
+    const statusPagamento: SalePaymentStatus = resolveSalePaymentStatus(valorTotal, valorPago);
+    const saldoAReceber = roundMoney(Math.max(0, valorTotal - valorPago));
 
     const newSaleItems = applied.computedItems.map((ci) => ({
       id: createId('vi'),
@@ -708,12 +716,14 @@ export async function persistSale(
     const newInstallments = isFiado
       ? (input.parcelas && input.parcelas.length > 0
           ? input.parcelas
-          : [
+          : saldoAReceber > 0.009
+          ? [
               {
                 dataPrevista: input.data,
-                valorPrevisto: roundMoney(valorTotal - valorPago),
+                valorPrevisto: saldoAReceber,
               },
             ]
+          : []
         ).map((p, idx) => ({
           id: createId('fp'),
           vendaId,
@@ -957,22 +967,27 @@ export async function persistInstallmentPayment(
   if (settings.mode === 'demo') {
     const today = getTodayISO();
     let targetVendaId = '';
+    let installmentPaidBefore = 0;
+    let installmentPaidAfter = 0;
     const updatedInstallments = current.installments.map((inst) => {
       if (inst.id !== installmentId) return inst;
       targetVendaId = inst.vendaId;
-      return applyInstallmentPayment(inst, amountPaidNow, paymentDateISO, today);
+      const paid = applyInstallmentPayment(inst, amountPaidNow, paymentDateISO, today);
+      installmentPaidBefore = inst.valorPago;
+      installmentPaidAfter = paid.valorPago;
+      return paid;
     });
 
+    // Mesma regra do Code.gs: soma só a diferença paga nesta parcela ao valor pago da venda.
     const updatedSales = current.sales.map((sale) => {
       if (sale.id !== targetVendaId) return sale;
-      const saleInsts = updatedInstallments.filter((i) => i.vendaId === sale.id);
-      const pending = roundMoney(
-        saleInsts.reduce((sum, i) => sum + Math.max(0, i.valorPrevisto - i.valorPago), 0)
+      const valorPago = applyInstallmentDeltaToSalePaid(
+        sale.valorTotal,
+        sale.valorPago,
+        installmentPaidBefore,
+        installmentPaidAfter
       );
-      const valorPago = roundMoney(Math.max(0, sale.valorTotal - pending));
-      const statusPagamento: SalePaymentStatus =
-        pending <= 0.01 ? 'pago' : valorPago > 0 ? 'parcial' : 'pendente';
-      return { ...sale, valorPago, statusPagamento };
+      return { ...sale, valorPago, statusPagamento: resolveSalePaymentStatus(sale.valorTotal, valorPago) };
     });
 
     const next: AppSnapshot = {

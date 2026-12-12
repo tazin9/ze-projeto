@@ -17,7 +17,9 @@ import {
   addDaysToISO,
   buildPresetInstallmentSchedule,
   calculateBasketCost,
+  MONEY_TOLERANCE,
   roundMoney,
+  validateInstallmentPlan,
 } from '../lib/calculations';
 import { createId, formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
@@ -209,7 +211,9 @@ export function EntryPage() {
   }, [activeCity, cityTouchedManually]);
 
   const totalAmount = useMemo(
-    () => roundMoney(lines.reduce((s, l) => s + l.quantidade * l.valorUnitario, 0)),
+    // Soma dos subtotais já arredondados, igual ao Code.gs/modo demo (evita diferença de centavos
+    // entre o saldo mostrado aqui e o saldo usado para validar as parcelas).
+    () => roundMoney(lines.reduce((s, l) => s + roundMoney(l.quantidade * l.valorUnitario), 0)),
     [lines]
   );
 
@@ -231,6 +235,14 @@ export function EntryPage() {
       }))
     );
   }, [mode, totalAmount, initialPaid, date, installmentCount, firstDueDays, hasCustomInstallments]);
+
+  // Aviso ao vivo quando a soma das parcelas não fecha com o saldo (total − entrada).
+  const installmentsGap = useMemo(() => {
+    const saldo = roundMoney(Math.max(0, totalAmount - initialPaid));
+    if (saldo <= MONEY_TOLERANCE) return null;
+    const soma = roundMoney(installments.reduce((acc, inst) => acc + roundMoney(inst.valorPrevisto || 0), 0));
+    return Math.abs(soma - saldo) > MONEY_TOLERANCE + 1e-9 ? { soma, saldo } : null;
+  }, [installments, totalAmount, initialPaid]);
 
   const estimatedProfit = useMemo(() => {
     if (mode !== 'venda') return 0;
@@ -646,6 +658,49 @@ export function EntryPage() {
       return;
     }
 
+    // Parcelas da venda: calculadas e validadas ANTES de enviar (mesma regra do Code.gs).
+    const isFiado = paymentMethod === 'fiado';
+    let cleanInstallments: Array<{ dataPrevista: string; valorPrevisto: number }> = [];
+    if (mode === 'venda') {
+      if (isFiado && initialPaid < 0) {
+        setFormError('A entrada paga na hora não pode ser negativa.');
+        return;
+      }
+      const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
+      if (isFiado && pending > 0.01) {
+        if (installments.some((inst) => !(inst.valorPrevisto > 0))) {
+          setOpenSections((prev) => ({ ...prev, schedule: true }));
+          setFormError('Cada parcela precisa ter valor maior que zero. Ajuste ou remova a parcela zerada.');
+          return;
+        }
+        cleanInstallments = installments.map((inst) => ({
+          dataPrevista: inst.dataPrevista,
+          valorPrevisto: inst.valorPrevisto,
+        }));
+        if (cleanInstallments.length === 0) {
+          cleanInstallments = buildPresetInstallmentSchedule(
+            date,
+            installmentCount,
+            firstDueDays || 30,
+            pending
+          ).map((inst) => ({
+            dataPrevista: inst.dataPrevista,
+            valorPrevisto: inst.valorPrevisto,
+          }));
+        }
+        const installmentsError = validateInstallmentPlan(
+          totalAmount,
+          Math.min(totalAmount, initialPaid),
+          cleanInstallments
+        );
+        if (installmentsError) {
+          setOpenSections((prev) => ({ ...prev, schedule: true }));
+          setFormError(installmentsError);
+          return;
+        }
+      }
+    }
+
     if (submittingRef.current) return;
     submittingRef.current = true;
     if (!pendingEntryIdRef.current) {
@@ -671,30 +726,6 @@ export function EntryPage() {
           })),
         });
       } else {
-        const isFiado = paymentMethod === 'fiado';
-        const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
-        let cleanInstallments =
-          isFiado && pending > 0.01
-            ? installments
-                .filter((inst) => inst.valorPrevisto > 0)
-                .map((inst) => ({
-                  dataPrevista: inst.dataPrevista,
-                  valorPrevisto: inst.valorPrevisto,
-                }))
-            : [];
-
-        if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
-          cleanInstallments = buildPresetInstallmentSchedule(
-            date,
-            installmentCount,
-            firstDueDays || 30,
-            pending
-          ).map((inst) => ({
-            dataPrevista: inst.dataPrevista,
-            valorPrevisto: inst.valorPrevisto,
-          }));
-        }
-
         const scheduleNoteParts: string[] = [];
         if (installmentCount > 1 || firstDueDays > 0) {
           const daysLabel = installments
@@ -1293,6 +1324,16 @@ export function EntryPage() {
                     </div>
                   ))}
                 </div>
+
+                {paymentMethod === 'fiado' && installmentsGap !== null ? (
+                  <p
+                    role="status"
+                    className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                  >
+                    As parcelas somam {formatCurrency(installmentsGap.soma)}, mas o saldo a receber é{' '}
+                    {formatCurrency(installmentsGap.saldo)} (total − entrada). Ajuste os valores antes de salvar.
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </section>

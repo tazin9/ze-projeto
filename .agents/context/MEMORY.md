@@ -36,7 +36,8 @@ Registro persistente das decisões de arquitetura, IDs reais do ambiente e detal
    - O lucro de vendas antigas nunca deve mudar retroativamente quando novas compras alteram o `custo_medio` do produto. Por isso, `VendaItens` persiste `custo_unitario_snapshot` no momento da venda.
 
 5. **Preservação de Entrada Inicial no Fiado (`payInstallment`):**
-   - Ao recalcular `Vendas.valor_pago` quando uma parcela é paga em `FiadoParcelas`, o backend calcula `upfrontPaid = max(0, venda.valor_total - sum(parcelas.valor_previsto))` e soma `upfrontPaid + sum(parcelas.valor_pago)`. Assim, pagamentos de entrada dados no ato da venda não são perdidos.
+   - Ao pagar uma parcela em `FiadoParcelas`, o backend atualiza `Vendas.valor_pago` pela DIFERENÇA: `novo = clamp(venda.valor_pago + (parcela.valor_pago_novo − parcela.valor_pago_anterior), 0, valor_total)`. A entrada dada no ato da venda é preservada e vendas antigas cujas parcelas não fecham com o saldo não têm o pago inflado (a antiga lógica `upfrontPaid = total − soma(previsto)` foi removida).
+   - `recordSale` recusa (sem gravar nada, nem foto) parcelas com valor <= 0, parcelas com `valor_pago` > 0 (a entrada vai em `Vendas.valor_pago`), parcelas quando não há saldo (à vista ou entrada >= total) e parcelas cuja soma difere de `round2(total − entrada)` em mais de R$ 0,01. Entrada negativa é recusada; entrada maior que o total é limitada ao total. Front (EntryPage) e modo demo usam a mesma regra (`validateInstallmentPlan` / `applyInstallmentDeltaToSalePaid` em `lib/calculations.ts`).
 
 6. **Concorrência no Google Sheets:**
    - Toda operação de escrita (`saveProduct`, `saveBasket`, `recordPurchase`, `recordSale`, `payInstallment`) usa `LockService.getScriptLock()` (`waitLock(30000)`) e escreve em lote para evitar condições de corrida e timeouts.

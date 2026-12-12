@@ -10,6 +10,7 @@ import type {
   PurchaseItem,
   Sale,
   SaleItem,
+  SalePaymentStatus,
 } from '../types';
 import {
   findCityById,
@@ -234,6 +235,62 @@ export function applyInstallmentPayment(
   };
   next.status = computeInstallmentStatus(next, todayISO);
   return next;
+}
+
+/** Tolerância (centavos) ao comparar valores em dinheiro. */
+export const MONEY_TOLERANCE = 0.01;
+
+/** Mesmo critério de resolvePaymentStatus_ do Code.gs. */
+export function resolveSalePaymentStatus(valorTotal: number, valorPago: number): SalePaymentStatus {
+  if (valorPago >= valorTotal - MONEY_TOLERANCE) return 'pago';
+  if (valorPago > 0.009) return 'parcial';
+  return 'pendente';
+}
+
+/**
+ * Valida as parcelas de uma venda contra o saldo (total − entrada), com a mesma regra do
+ * Code.gs (validateSaleInstallments_). Retorna a mensagem de erro ou null se estiver ok.
+ * Sem parcelas não há o que validar.
+ */
+export function validateInstallmentPlan(
+  valorTotal: number,
+  valorPago: number,
+  parcelas: ReadonlyArray<{ valorPrevisto: number }>
+): string | null {
+  if (parcelas.length === 0) return null;
+  const saldo = roundMoney(Math.max(0, valorTotal - valorPago));
+  if (saldo <= 0.009) {
+    return 'Esta venda já está totalmente paga (sem saldo a receber), então não pode ter parcelas.';
+  }
+  let soma = 0;
+  for (let i = 0; i < parcelas.length; i++) {
+    const valor = roundMoney(Number(parcelas[i].valorPrevisto) || 0);
+    if (!(valor > 0)) return `A parcela ${i + 1} precisa ter valor maior que zero.`;
+    soma += valor;
+  }
+  soma = roundMoney(soma);
+  if (Math.abs(soma - saldo) > MONEY_TOLERANCE + 1e-9) {
+    return `A soma das parcelas (${formatCurrency(soma)}) não fecha com o saldo a receber (${formatCurrency(
+      saldo
+    )} = total ${formatCurrency(valorTotal)} − entrada ${formatCurrency(
+      valorPago
+    )}). Ajuste os valores das parcelas.`;
+  }
+  return null;
+}
+
+/**
+ * Novo valor pago da venda após pagar uma parcela: soma só a diferença paga na parcela,
+ * limitado a [0, total]. Não depende da soma das parcelas fechar com o saldo (dados antigos).
+ */
+export function applyInstallmentDeltaToSalePaid(
+  saleTotal: number,
+  salePaidBefore: number,
+  installmentPaidBefore: number,
+  installmentPaidAfter: number
+): number {
+  const delta = roundMoney(installmentPaidAfter - installmentPaidBefore);
+  return Math.min(saleTotal, Math.max(0, roundMoney(salePaidBefore + delta)));
 }
 
 export interface DashboardMetrics {

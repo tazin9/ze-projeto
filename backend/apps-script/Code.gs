@@ -733,11 +733,6 @@ function handleRecordSale_(ss, payload) {
     const saleId = String(sale.id || '').trim() || generateId_('venda');
     const saleDate = normalizeDateString_(sale.data || nowIso.slice(0, 10));
 
-    let fotoUrl = String(sale.foto_url || '').trim();
-    if (payload.photoBase64) {
-      fotoUrl = saveReceiptPhoto_(payload.photoBase64, payload.photoMimeType || 'image/jpeg', 'venda');
-    }
-
     let computedTotal = 0;
     let computedCostTotal = 0;
     const saleItemRows = [];
@@ -823,8 +818,24 @@ function handleRecordSale_(ss, payload) {
         ? 0
         : valorTotal;
 
+    if (valorPago < 0) {
+      return { ok: false, error: 'O valor pago (entrada) não pode ser negativo.' };
+    }
+    // Pagou a mais (ex.: troco): a venda fica quitada, sem saldo para parcelar.
     if (valorPago > valorTotal) {
       valorPago = valorTotal;
+    }
+
+    // Parcelas precisam fechar exatamente com o saldo (total − entrada). Validado ANTES de
+    // qualquer escrita (foto no Drive, cliente, estoque, vendas).
+    const installmentsError = validateSaleInstallments_(installmentsInput, valorTotal, valorPago);
+    if (installmentsError) {
+      return { ok: false, error: installmentsError };
+    }
+
+    let fotoUrl = String(sale.foto_url || '').trim();
+    if (payload.photoBase64) {
+      fotoUrl = saveReceiptPhoto_(payload.photoBase64, payload.photoMimeType || 'image/jpeg', 'venda');
     }
 
     const statusPagamento = resolvePaymentStatus_(valorTotal, valorPago);
@@ -945,8 +956,10 @@ function handleRecordSale_(ss, payload) {
       const remainingToFinance = round2_(Math.max(0, valorTotal - valorPago));
       if (installmentsInput.length > 0) {
         installmentsInput.forEach(function (inst, index) {
-          const valPrev = round2_(toNumber_(inst.valor_previsto !== undefined ? inst.valor_previsto : inst.amount, 0));
-          const valPaid = round2_(toNumber_(inst.valor_pago, 0));
+          const valPrev = installmentExpectedValue_(inst);
+          // Parcelas novas nascem sem pagamento: a entrada fica em Vendas.valor_pago
+          // (validateSaleInstallments_ recusa valor_pago > 0 vindo do cliente).
+          const valPaid = 0;
           installmentRows.push({
             id: String(inst.id || '').trim() || generateId_('parc'),
             venda_id: saleId,
@@ -956,7 +969,7 @@ function handleRecordSale_(ss, payload) {
             data_prevista: normalizeDateString_(inst.data_prevista || inst.date || saleDate),
             valor_previsto: valPrev,
             valor_pago: valPaid,
-            data_pagamento: valPaid > 0 ? normalizeDateString_(inst.data_pagamento || saleDate) : '',
+            data_pagamento: '',
             status: resolveInstallmentStatus_(valPrev, valPaid),
             cidade: cidade,
             cliente_id: resolvedClientId,
@@ -1046,7 +1059,9 @@ function handlePayInstallment_(ss, payload) {
       .getRange(idx + 2, 1, 1, SHEET_SCHEMAS.FiadoParcelas.headers.length)
       .setValues([objectToRow_(target, SHEET_SCHEMAS.FiadoParcelas.headers)]);
 
-    // Recalcula valor_pago e status_pagamento na venda pai preservando eventual entrada inicial
+    // Atualiza valor_pago da venda pai pela DIFERENÇA paga nesta parcela (preserva a entrada e
+    // não infla o pago quando as parcelas antigas não fecham com o saldo da venda).
+    const installmentDelta = round2_(newPaid - currentPaid);
     const sales = readSheetObjects_(salesSheet, SHEET_SCHEMAS.Vendas);
     const saleIdx = sales.findIndex(function (s) {
       return s.id === target.venda_id;
@@ -1054,20 +1069,12 @@ function handlePayInstallment_(ss, payload) {
 
     if (saleIdx >= 0) {
       const parentSale = sales[saleIdx];
-      const saleInstallments = installments.filter(function (inst) {
-        return inst.venda_id === parentSale.id;
-      });
-
-      const totalInstallmentsExpected = saleInstallments.reduce(function (acc, inst) {
-        return acc + toNumber_(inst.valor_previsto, 0);
-      }, 0);
-      const totalInstallmentsPaid = saleInstallments.reduce(function (acc, inst) {
-        return acc + toNumber_(inst.valor_pago, 0);
-      }, 0);
-
       const saleTotal = toNumber_(parentSale.valor_total, 0);
-      const upfrontPaid = Math.max(0, round2_(saleTotal - totalInstallmentsExpected));
-      const updatedSalePaid = Math.min(saleTotal, round2_(upfrontPaid + totalInstallmentsPaid));
+      const salePaidBefore = toNumber_(parentSale.valor_pago, 0);
+      const updatedSalePaid = Math.min(
+        saleTotal,
+        Math.max(0, round2_(salePaidBefore + installmentDelta))
+      );
 
       parentSale.valor_pago = updatedSalePaid;
       parentSale.status_pagamento = resolvePaymentStatus_(saleTotal, updatedSalePaid);
@@ -1772,6 +1779,53 @@ function addDaysIso_(isoDate, days) {
   if (parts.length !== 3) return isoDate;
   const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]) + days);
   return Utilities.formatDate(dt, 'America/Sao_Paulo', 'yyyy-MM-dd');
+}
+
+function installmentExpectedValue_(inst) {
+  return round2_(toNumber_(inst.valor_previsto !== undefined ? inst.valor_previsto : inst.amount, 0));
+}
+
+function formatMoneyBR_(n) {
+  return 'R$ ' + round2_(n).toFixed(2).replace('.', ',');
+}
+
+/**
+ * Valida as parcelas informadas numa venda contra o saldo (total − entrada).
+ * Retorna a mensagem de erro (PT-BR) ou '' quando está tudo certo.
+ * Sem parcelas informadas não há o que validar (o fiado gera 1 parcela de 30 dias).
+ */
+function validateSaleInstallments_(installmentsInput, valorTotal, valorPago) {
+  if (!installmentsInput || installmentsInput.length === 0) return '';
+
+  const saldo = round2_(Math.max(0, valorTotal - valorPago));
+  if (saldo <= 0.009) {
+    return 'Esta venda já está totalmente paga (sem saldo a receber), então não pode ter parcelas.';
+  }
+
+  let soma = 0;
+  for (let i = 0; i < installmentsInput.length; i++) {
+    const inst = installmentsInput[i] || {};
+    const valPrev = installmentExpectedValue_(inst);
+    if (!(valPrev > 0)) {
+      return 'A parcela ' + (i + 1) + ' precisa ter valor maior que zero.';
+    }
+    if (toNumber_(inst.valor_pago, 0) > 0) {
+      return (
+        'A parcela ' + (i + 1) + ' já veio com valor pago. Lance o valor recebido na hora como entrada da venda.'
+      );
+    }
+    soma += valPrev;
+  }
+  soma = round2_(soma);
+
+  if (Math.abs(soma - saldo) > 0.01 + 1e-9) {
+    return (
+      'A soma das parcelas (' + formatMoneyBR_(soma) + ') não fecha com o saldo a receber (' +
+      formatMoneyBR_(saldo) + ' = total ' + formatMoneyBR_(valorTotal) + ' − entrada ' +
+      formatMoneyBR_(valorPago) + '). Ajuste os valores das parcelas.'
+    );
+  }
+  return '';
 }
 
 function resolvePaymentStatus_(total, paid) {
