@@ -37,7 +37,7 @@ ze-projeto/
 ├── .agents/
 │   ├── context/
 │   │   ├── ARCHITECTURE.md           # Arquitetura, contrato de API e fluxos de dados
-│   │   ├── DATABASE_SCHEMA.md        # Esquema exato das 8 abas do Google Sheets
+│   │   ├── DATABASE_SCHEMA.md        # Esquema exato das abas do Google Sheets (inclui consignado)
 │   │   └── MEMORY.md                 # Decisões arquiteturais e armadilhas conhecidas
 │   └── skills/
 │       └── cesta-gestao-workflow/

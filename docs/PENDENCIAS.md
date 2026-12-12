@@ -9,3 +9,12 @@ As falhas críticas (PIN, idempotência de venda/compra e validação de parcela
 - [ ] **Cancelar ou estornar venda.** Não existe forma de desfazer uma venda lançada por engano (devolver estoque, remover parcelas, ajustar lucro).
 - [ ] **Dados de demonstração quando a sincronização falha.** No modo planilha, se o sync falhar o app pode mostrar dados demo como se fossem reais. Deveria mostrar um aviso de erro e não trocar os dados.
 - [ ] **Pagamento de parcela repetido.** Reenviar o mesmo pagamento parcial (toque duplo, rede lenta) soma o valor duas vezes (limitado ao valor da parcela).
+
+## Consignado: próximos passos (fase 2)
+
+- [ ] Estornar venda também deve gerar movimento `estorno` no consignado (devolve o lote e anula a dívida).
+- [ ] Enviar extrato do fornecedor pelo WhatsApp.
+- [ ] Registrar retirada por foto do romaneio (novo modo na leitura do Gemini).
+- [ ] Ficar com a sobra do consignado como compra própria (entra no custo médio).
+- [ ] Mostrar retiradas, devoluções e acertos na tela de Histórico.
+- [ ] Ligar `Compras` ao cadastro de `Fornecedores` por id (hoje é texto livre).

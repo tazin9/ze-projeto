@@ -5,6 +5,7 @@ import {
   Camera,
   ChevronDown,
   DollarSign,
+  HandCoins,
   MessageCircle,
   PackageOpen,
   TrendingUp,
@@ -48,6 +49,12 @@ import {
 } from '../lib/formatters';
 import type { CreditInstallment, Product } from '../types';
 import { KpiCard } from '../components/ui/KpiCard';
+import {
+  computeSupplierConsignmentSummaries,
+  dueSettlements,
+  settlementRemaining,
+  withConsignedStock,
+} from '../lib/consignment';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { CityBadge } from '../components/ui/CityBadge';
 import { DetailModal } from '../components/ui/DetailModal';
@@ -122,17 +129,41 @@ export function DashboardPage() {
     [snapshot.sales]
   );
 
+  // Estoque disponível = próprio + consignado (alertas de reposição e cestas montáveis).
+  const availableProducts = useMemo(
+    () => withConsignedStock(snapshot.products, snapshot.consignmentMoves),
+    [snapshot.products, snapshot.consignmentMoves]
+  );
+
   const metrics = useMemo(
     () =>
       computeDashboardMetrics(
         scopedSales,
         scopedInstallments,
-        snapshot.products,
+        availableProducts,
         periodStartISO,
         todayISO
       ),
-    [scopedSales, scopedInstallments, snapshot.products, periodStartISO, todayISO]
+    [scopedSales, scopedInstallments, availableProducts, periodStartISO, todayISO]
   );
+
+  // Consignado: quanto falta repassar aos fornecedores e acertos que vencem hoje/atrasados.
+  const consignment = useMemo(() => {
+    const summaries = computeSupplierConsignmentSummaries(
+      snapshot.suppliers,
+      snapshot.consignmentMoves,
+      snapshot.settlements
+    );
+    const due = dueSettlements(snapshot.settlements, todayISO);
+    return {
+      hasData: snapshot.suppliers.length > 0 || snapshot.consignmentMoves.length > 0,
+      deve: roundMoney(summaries.reduce((s, x) => s + Math.max(0, x.deve), 0)),
+      fornecedoresDevendo: summaries.filter((x) => x.deve > 0.01).length,
+      due,
+      dueTotal: roundMoney(due.reduce((s, x) => s + settlementRemaining(x), 0)),
+      overdue: due.some((d) => d.dataPrevista < todayISO),
+    };
+  }, [snapshot.suppliers, snapshot.consignmentMoves, snapshot.settlements, todayISO]);
 
   const cityBreakdown = useMemo(() => {
     if (activeCity !== 'all') return [];
@@ -172,10 +203,10 @@ export function DashboardPage() {
 
   const lowStockProducts = useMemo(
     () =>
-      snapshot.products
+      availableProducts
         .filter((p) => p.ativo && p.estoqueAtual <= p.estoqueMinimo)
         .sort((a, b) => a.estoqueAtual - b.estoqueAtual),
-    [snapshot.products]
+    [availableProducts]
   );
 
   const urgentInstallments = useMemo(() => {
@@ -310,6 +341,41 @@ export function DashboardPage() {
             </div>
           </div>
         </div>
+
+        {consignment.hasData ? (
+          <button
+            type="button"
+            onClick={() => setActiveTab('suppliers')}
+            className="flex w-full items-start justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.03)] transition hover:border-amber-300 sm:p-4 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">
+                A Repassar (Consignado)
+              </p>
+              <p className="mt-1 text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-2xl dark:text-slate-50">
+                {formatCurrency(consignment.deve)}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {consignment.due.length > 0
+                  ? `${consignment.due.length} acerto(s) ${
+                      consignment.overdue ? 'atrasado(s) ou para hoje' : 'para hoje'
+                    }: ${formatCurrency(consignment.dueTotal)}`
+                  : consignment.fornecedoresDevendo > 0
+                  ? `Vendido e ainda não pago a ${consignment.fornecedoresDevendo} fornecedor(es)`
+                  : 'Nada a repassar'}
+              </p>
+            </div>
+            <div
+              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ring-1 ring-inset sm:h-10 sm:w-10 ${
+                consignment.overdue
+                  ? 'bg-rose-50 text-rose-700 ring-rose-600/15 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-400/20'
+                  : 'bg-amber-50 text-amber-700 ring-amber-600/15 dark:bg-amber-950/60 dark:text-amber-300 dark:ring-amber-400/20'
+              }`}
+            >
+              <HandCoins className="h-4 w-4 sm:h-5 sm:w-5" />
+            </div>
+          </button>
+        ) : null}
       </div>
 
       {/* Desempenho por Cidade (apenas na visão Global) */}
@@ -809,7 +875,7 @@ export function DashboardPage() {
                   ? `${calculateBuildableBaskets(
                       selectedDetail.row.itemId,
                       snapshot.basketItems,
-                      snapshot.products
+                      availableProducts
                     )} un · ${formatCurrency(
                       calculateBasketCost(
                         selectedDetail.row.itemId,

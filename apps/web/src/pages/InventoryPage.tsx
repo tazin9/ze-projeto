@@ -9,6 +9,7 @@ import {
 import { createId, formatCurrency, formatDateBR, formatNumber, formatPercent, getTodayISO } from '../lib/formatters';
 import type { Basket, BasketItem, Product } from '../types';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { computeConsignedStockByProduct, withConsignedStock } from '../lib/consignment';
 import { DetailModal } from '../components/ui/DetailModal';
 
 export function InventoryPage() {
@@ -16,6 +17,19 @@ export function InventoryPage() {
   const [subTab, setSubTab] = useState<'products' | 'baskets'>('products');
   const [search, setSearch] = useState('');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
+  const [stockFilter, setStockFilter] = useState<'todos' | 'consignado' | 'proprio'>('todos');
+
+  // Consignado: quanto de cada produto está com o cliente, por fornecedor.
+  const consignedByProduct = useMemo(
+    () => computeConsignedStockByProduct(snapshot.consignmentMoves),
+    [snapshot.consignmentMoves]
+  );
+  // Produtos com estoque disponível somado (próprio + consignado), para montar cestas.
+  const availableProducts = useMemo(
+    () => withConsignedStock(snapshot.products, snapshot.consignmentMoves),
+    [snapshot.products, snapshot.consignmentMoves]
+  );
+  const consignedQty = (id: string) => consignedByProduct.get(id)?.total ?? 0;
 
   // Product modal state
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -33,14 +47,16 @@ export function InventoryPage() {
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return snapshot.products.filter((p) => {
-      if (onlyLowStock && p.estoqueAtual > p.estoqueMinimo) return false;
+      if (onlyLowStock && p.estoqueAtual + consignedQty(p.id) > p.estoqueMinimo) return false;
+      if (stockFilter === 'consignado' && consignedQty(p.id) <= 0) return false;
+      if (stockFilter === 'proprio' && p.estoqueAtual <= 0) return false;
       if (!q) return true;
       return (
         p.nome.toLowerCase().includes(q) ||
         p.categoria.toLowerCase().includes(q)
       );
     });
-  }, [snapshot.products, search, onlyLowStock]);
+  }, [snapshot.products, search, onlyLowStock, stockFilter, consignedByProduct]);
 
   function openNewProductModal() {
     setEditingProduct({
@@ -188,6 +204,17 @@ export function InventoryPage() {
               />
               Somente estoque baixo
             </label>
+
+            <select
+              aria-label="Filtrar por tipo de estoque"
+              value={stockFilter}
+              onChange={(e) => setStockFilter(e.target.value as typeof stockFilter)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium dark:border-slate-800 dark:bg-slate-900"
+            >
+              <option value="todos">Próprio e consignado</option>
+              <option value="consignado">Com consignado</option>
+              <option value="proprio">Com estoque próprio</option>
+            </select>
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04),0_4px_12px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900">
@@ -208,7 +235,9 @@ export function InventoryPage() {
                   const unitProfit = roundMoney(p.precoVenda - p.custoMedio);
                   const margin =
                     p.precoVenda > 0 ? (unitProfit / p.precoVenda) * 100 : 0;
-                  const low = p.estoqueAtual <= p.estoqueMinimo;
+                  const consig = consignedByProduct.get(p.id);
+                  const totalDisp = p.estoqueAtual + (consig?.total ?? 0);
+                  const low = totalDisp <= p.estoqueMinimo;
                   return (
                     <tr
                       key={p.id}
@@ -223,9 +252,22 @@ export function InventoryPage() {
                       </td>
                       <td className="px-3 py-3 sm:px-4">
                         <StatusBadge
-                          label={`${p.estoqueAtual} ${p.unidade}`}
-                          variant={p.estoqueAtual === 0 ? 'rose' : low ? 'amber' : 'emerald'}
+                          label={`${p.estoqueAtual} ${p.unidade}${consig ? ' próprio' : ''}`}
+                          variant={totalDisp === 0 ? 'rose' : low ? 'amber' : 'emerald'}
                         />
+                        {consig ? (
+                          <p
+                            className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400"
+                            title={consig.porFornecedor
+                              .map((f) => `${f.quantidade} de ${f.fornecedorNome}`)
+                              .join(', ')}
+                          >
+                            + {formatNumber(consig.total)} consignado
+                            {consig.porFornecedor.length === 1
+                              ? ` (${consig.porFornecedor[0].fornecedorNome})`
+                              : ` (${consig.porFornecedor.length} fornecedores)`}
+                          </p>
+                        ) : null}
                         <p className="mt-0.5 text-[10px] text-slate-400">
                           Mín: {p.estoqueMinimo}
                         </p>
@@ -282,7 +324,7 @@ export function InventoryPage() {
             const buildable = calculateBuildableBaskets(
               basket.id,
               snapshot.basketItems,
-              snapshot.products
+              availableProducts
             );
             const profit = roundMoney(basket.precoVenda - cost);
             const margin =
@@ -723,12 +765,27 @@ export function InventoryPage() {
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
-                <p className="text-[11px] text-slate-500">Estoque Atual / Mínimo</p>
+                <p className="text-[11px] text-slate-500">Estoque Próprio / Mínimo</p>
                 <p className="mt-1 font-bold tabular-nums">
                   {formatNumber(detailProduct.estoqueAtual)} /{' '}
                   {formatNumber(detailProduct.estoqueMinimo)} {detailProduct.unidade}
                 </p>
               </div>
+              {consignedByProduct.get(detailProduct.id) ? (
+                <div className="col-span-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-950/30">
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                    Consignado (paga ao fornecedor só se vender)
+                  </p>
+                  <p className="mt-1 font-bold tabular-nums">
+                    {consignedByProduct
+                      .get(detailProduct.id)!
+                      .porFornecedor.map(
+                        (f) => `${formatNumber(f.quantidade)} ${detailProduct.unidade} de ${f.fornecedorNome}`
+                      )
+                      .join(' · ')}
+                  </p>
+                </div>
+              ) : null}
               <div className="rounded-xl bg-slate-50 p-3 dark:bg-slate-950/60">
                 <p className="text-[11px] text-slate-500">Capital em Estoque</p>
                 <p className="mt-1 font-bold tabular-nums">
@@ -801,7 +858,7 @@ export function InventoryPage() {
               label={`Monta ${calculateBuildableBaskets(
                 detailBasket.id,
                 snapshot.basketItems,
-                snapshot.products
+                availableProducts
               )}`}
               variant="emerald"
             />
@@ -871,7 +928,7 @@ export function InventoryPage() {
                     </p>
                     <ul className="space-y-1.5">
                       {comp.map((c) => {
-                        const prod = snapshot.products.find(
+                        const prod = availableProducts.find(
                           (p) => p.id === c.produtoId
                         );
                         const possible =

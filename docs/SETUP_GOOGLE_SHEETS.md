@@ -60,6 +60,8 @@ Este guia mostra o passo a passo completo para conectar o **CestaGestão** ao Go
 4. Clique em **Implantar**.
 5. Copie a **URL do aplicativo da Web** (termina com `/exec`).
 
+> **Consignado (dez/2026):** as abas `Fornecedores`, `ConsignadoMovimentos` e `ConsignadoAcertos` são criadas sozinhas no primeiro uso, ou de uma vez ao rodar `setupPlanilha()` de novo (ela não mexe nas abas que já existem).
+
 > **Dica:** Sempre que você editar `Code.gs` no futuro, lembre-se de ir em **Implantar** → **Gerenciar implantações** → editar (lápis) → **Versão: Nova versão** → **Implantar**, para que as mudanças entrem no ar na mesma URL.
 
 ---

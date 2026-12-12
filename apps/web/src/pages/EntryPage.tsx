@@ -16,7 +16,6 @@ import { useApp } from '../context/AppContext';
 import {
   addDaysToISO,
   buildPresetInstallmentSchedule,
-  calculateBasketCost,
   MONEY_TOLERANCE,
   roundMoney,
   validateInstallmentPlan,
@@ -24,7 +23,14 @@ import {
 import { createId, formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
 import { CITY_COLOR_META, findCityById, findCityConfig, resolveCityId } from '../lib/cities';
-import type { EntryOrigin, PaymentMethod, Product } from '../types';
+import type { EntryOrigin, PaymentMethod, Product, StockSource } from '../types';
+import {
+  applySaleToStock,
+  computeConsignedStockByProduct,
+  computeConsignmentLots,
+  planSaleLineStock,
+} from '../lib/consignment';
+import { ConsignmentEntryForm } from '../components/consignment/ConsignmentEntryForm';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { CityBadge } from '../components/ui/CityBadge';
 
@@ -38,7 +44,12 @@ interface DraftLine {
   confidence?: number;
   rawName?: string;
   isUnmatched?: boolean;
+  /** Venda: de qual estoque sai (padrão: consignado primeiro). */
+  estoqueOrigem?: StockSource;
+  fornecedorId?: string;
 }
+
+type EntryMode = 'venda' | 'compra' | 'consignado';
 
 interface DraftInstallment {
   key: string;
@@ -70,7 +81,7 @@ export function EntryPage() {
     setActiveTab,
   } = useApp();
 
-  const [mode, setMode] = useState<'venda' | 'compra'>('venda');
+  const [mode, setMode] = useState<EntryMode>('venda');
   const [origin, setOrigin] = useState<EntryOrigin>('foto');
   const [date, setDate] = useState<string>(() => getTodayISO());
   const [partyName, setPartyName] = useState('');
@@ -244,21 +255,75 @@ export function EntryPage() {
     return Math.abs(soma - saldo) > MONEY_TOLERANCE + 1e-9 ? { soma, saldo } : null;
   }, [installments, totalAmount, initialPaid]);
 
-  const estimatedProfit = useMemo(() => {
-    if (mode !== 'venda') return 0;
-    const prodMap = new Map(snapshot.products.map((p) => [p.id, p]));
-    let cost = 0;
-    for (const l of lines) {
-      const unitCost =
-        l.tipo === 'produto'
-          ? prodMap.get(l.itemId)?.custoMedio ?? 0
-          : calculateBasketCost(l.itemId, snapshot.basketItems, snapshot.products);
-      cost += unitCost * l.quantidade;
-    }
-    return roundMoney(totalAmount - cost);
-  }, [lines, mode, snapshot.basketItems, snapshot.products, totalAmount]);
+  // Estoque consignado por produto (para mostrar disponibilidade e escolher a origem na venda).
+  const consignedByProduct = useMemo(
+    () => computeConsignedStockByProduct(snapshot.consignmentMoves),
+    [snapshot.consignmentMoves]
+  );
 
-  function switchMode(nextMode: 'venda' | 'compra') {
+  /** Fornecedores com consignado relevante para a linha (produto ou componentes da cesta). */
+  function lineSuppliers(line: DraftLine) {
+    const ids =
+      line.tipo === 'produto'
+        ? [line.itemId]
+        : snapshot.basketItems.filter((bi) => bi.cestaId === line.itemId).map((bi) => bi.produtoId);
+    const map = new Map<string, string>();
+    for (const id of ids) {
+      for (const f of consignedByProduct.get(id)?.porFornecedor ?? []) map.set(f.fornecedorId, f.fornecedorNome);
+    }
+    return [...map.entries()].map(([id, nome]) => ({ id, nome }));
+  }
+
+  // Simula a baixa da venda (consignado primeiro, depois próprio) para mostrar de onde sai
+  // cada linha e o lucro real estimado, com as mesmas regras do Code.gs.
+  const salePreview = useMemo(() => {
+    if (mode !== 'venda') return null;
+    const valid = lines.filter((l) => l.itemId && l.quantidade > 0);
+    const productsById = new Map(snapshot.products.map((p) => [p.id, p]));
+    const lots = computeConsignmentLots(snapshot.consignmentMoves);
+    const perLine = new Map<string, { consignado: number; proprio: number; fornecedores: string[] }>();
+    for (const l of valid) {
+      const plan = planSaleLineStock(
+        { tipo: l.tipo, itemId: l.itemId, quantidade: l.quantidade, estoqueOrigem: l.estoqueOrigem, fornecedorId: l.fornecedorId },
+        productsById,
+        snapshot.basketItems,
+        lots
+      );
+      const consignado = plan.draws.reduce((s, d) => s + d.consignado.reduce((a, c) => a + c.quantidade, 0), 0);
+      const proprio = plan.draws.reduce((s, d) => s + d.doProprio, 0);
+      const fornecedores = [...new Set(plan.draws.flatMap((d) => d.consignado.map((c) => c.lot.fornecedorNome)))];
+      perLine.set(l.key, { consignado, proprio, fornecedores });
+    }
+    let custoTotal = 0;
+    try {
+      custoTotal = applySaleToStock(
+        snapshot.products,
+        valid.map((l) => ({
+          tipo: l.tipo,
+          itemId: l.itemId,
+          itemNome: l.itemNome,
+          quantidade: l.quantidade,
+          precoUnitario: l.valorUnitario,
+          estoqueOrigem: l.estoqueOrigem === 'fornecedor' && !l.fornecedorId ? 'auto' : l.estoqueOrigem,
+          fornecedorId: l.fornecedorId,
+        })),
+        snapshot.basketItems,
+        snapshot.consignmentMoves,
+        { vendaId: 'preview', data: date, timestampISO: date },
+        () => 'preview'
+      ).custoTotal;
+    } catch {
+      custoTotal = 0;
+    }
+    return { perLine, custoTotal };
+  }, [mode, lines, snapshot.products, snapshot.basketItems, snapshot.consignmentMoves, date]);
+
+  const estimatedProfit = useMemo(() => {
+    if (mode !== 'venda' || !salePreview) return 0;
+    return roundMoney(totalAmount - salePreview.custoTotal);
+  }, [mode, salePreview, totalAmount]);
+
+  function switchMode(nextMode: EntryMode) {
     pendingEntryIdRef.current = null;
     setMode(nextMode);
     setOcrDone(false);
@@ -313,7 +378,7 @@ export function EntryPage() {
       setPhoto(compressed);
       setOrigin('foto');
       const result = await extractFromImage(
-        mode,
+        mode === 'compra' ? 'compra' : 'venda',
         compressed.base64,
         compressed.mimeType
       );
@@ -402,7 +467,7 @@ export function EntryPage() {
     setFormError(null);
     setIsExtracting(true);
     try {
-      const result = await extractFromImage(mode, '', 'image/jpeg');
+      const result = await extractFromImage(mode === 'compra' ? 'compra' : 'venda', '', 'image/jpeg');
       setOrigin('foto');
       setDate(result.date || getTodayISO());
       setPartyName(result.partyName || '');
@@ -763,6 +828,8 @@ export function EntryPage() {
             itemNome: l.itemNome,
             quantidade: l.quantidade,
             precoUnitario: l.valorUnitario,
+            estoqueOrigem: l.estoqueOrigem ?? 'auto',
+            fornecedorId: l.estoqueOrigem === 'fornecedor' ? l.fornecedorId : undefined,
           })),
           parcelas: cleanInstallments,
         });
@@ -814,8 +881,24 @@ export function EntryPage() {
           >
             Nova Compra (Estoque)
           </button>
+          <button
+            type="button"
+            onClick={() => switchMode('consignado')}
+            className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
+              mode === 'consignado'
+                ? 'bg-amber-600 text-white'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Consignado
+          </button>
         </div>
       </div>
+
+      {mode === 'consignado' ? (
+        <ConsignmentEntryForm />
+      ) : (
+      <>
 
       {/* Photo Upload / AI Extraction Card (Sanfona) */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -1454,7 +1537,11 @@ export function EntryPage() {
                     <optgroup label="Produtos Avulsos">
                       {activeProducts.map((p) => (
                         <option key={p.id} value={`produto:${p.id}`}>
-                          {p.nome} ({p.estoqueAtual} {p.unidade})
+                          {p.nome} ({p.estoqueAtual} {p.unidade}
+                          {mode === 'venda' && consignedByProduct.get(p.id)
+                            ? ` + ${consignedByProduct.get(p.id)!.total} consig.`
+                            : ''}
+                          )
                         </option>
                       ))}
                     </optgroup>
@@ -1472,6 +1559,58 @@ export function EntryPage() {
                       </button>
                     </div>
                   ) : null}
+                  {mode === 'venda' && line.itemId
+                    ? (() => {
+                        const suppliersForLine = lineSuppliers(line);
+                        const origin = line.estoqueOrigem ?? 'auto';
+                        const preview = salePreview?.perLine.get(line.key);
+                        if (suppliersForLine.length === 0 && origin === 'auto') return null;
+                        const value =
+                          origin === 'fornecedor' && line.fornecedorId ? `forn:${line.fornecedorId}` : origin;
+                        return (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                            <select
+                              aria-label="De qual estoque sai"
+                              value={value}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                pendingEntryIdRef.current = null;
+                                setLines((prev) =>
+                                  prev.map((l) =>
+                                    l.key !== line.key
+                                      ? l
+                                      : v.startsWith('forn:')
+                                      ? { ...l, estoqueOrigem: 'fornecedor', fornecedorId: v.slice(5) }
+                                      : { ...l, estoqueOrigem: v as StockSource, fornecedorId: undefined }
+                                  )
+                                );
+                              }}
+                              className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                            >
+                              <option value="auto">Consignado primeiro</option>
+                              <option value="proprio">Só estoque próprio</option>
+                              {suppliersForLine.map((f) => (
+                                <option key={f.id} value={`forn:${f.id}`}>
+                                  Consignado de {f.nome}
+                                </option>
+                              ))}
+                            </select>
+                            {preview ? (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {[
+                                  preview.consignado > 0
+                                    ? `${preview.consignado} consignado${preview.fornecedores.length ? ` (${preview.fornecedores.join(', ')})` : ''}`
+                                    : '',
+                                  preview.proprio > 0 ? `${preview.proprio} próprio` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' + ')}
+                              </span>
+                            ) : null}
+                          </div>
+                        );
+                      })()
+                    : null}
                 </div>
 
                 <div className="sm:col-span-2">
@@ -1590,6 +1729,8 @@ export function EntryPage() {
           </div>
         </div>
       </form>
+      </>
+      )}
 
       {quickDraft ? (
         <div
