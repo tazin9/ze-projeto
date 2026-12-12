@@ -181,6 +181,9 @@ describe('Idempotência no front (mapeamento e modo demo)', () => {
     installments: [],
     clients: [],
     cities: DEFAULT_CITIES,
+    suppliers: [],
+    consignmentMoves: [],
+    settlements: [],
   };
 
   const saleInput: NewSaleInput = {
@@ -333,5 +336,8 @@ function snapshotForSheets(): AppSnapshot {
     installments: [],
     clients: [],
     cities: DEFAULT_CITIES,
+    suppliers: [],
+    consignmentMoves: [],
+    settlements: [],
   };
 }

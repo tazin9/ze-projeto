@@ -7,9 +7,13 @@ import type {
   CityConfig,
   ClientRecord,
   ClientSyncHistoryMode,
+  ConsignmentMove,
+  ConsignmentMoveType,
+  ConsignmentSettlement,
   CreditInstallment,
   EntryOrigin,
   InstallmentStatus,
+  NewConsignmentInput,
   NewPurchaseInput,
   NewSaleInput,
   OcrExtractionResult,
@@ -20,12 +24,15 @@ import type {
   Sale,
   SaleItem,
   SalePaymentStatus,
+  PaySettlementInput,
+  ScheduleSettlementInput,
+  SettlementStatus,
+  Supplier,
 } from '../types';
 import {
   applyInstallmentPayment,
   applyPurchaseToProducts,
   applyInstallmentDeltaToSalePaid,
-  applySaleToProducts,
   computeInstallmentStatus,
   resolveSalePaymentStatus,
   roundMoney,
@@ -38,6 +45,15 @@ import {
   resolveCityName,
   sameCity,
 } from '../lib/cities';
+import {
+  applySaleToStock,
+  buildPickupMoves,
+  buildReturnMoves,
+  computeSupplierConsignmentSummaries,
+  resolveSettlementStatus,
+  validateSettlementPayment,
+  validateSettlementSchedule,
+} from '../lib/consignment';
 import { createId, getTodayISO } from '../lib/formatters';
 import { createDemoSnapshot, simulateDemoOcrExtraction } from '../data/demoData';
 
@@ -86,6 +102,11 @@ export function loadDemoSnapshot(): AppSnapshot {
           ? parsed.cities
           : fallback.cities,
       clients: Array.isArray(parsed.clients) ? parsed.clients : fallback.clients,
+      suppliers: Array.isArray(parsed.suppliers) ? parsed.suppliers : fallback.suppliers,
+      consignmentMoves: Array.isArray(parsed.consignmentMoves)
+        ? parsed.consignmentMoves
+        : fallback.consignmentMoves,
+      settlements: Array.isArray(parsed.settlements) ? parsed.settlements : fallback.settlements,
     };
   } catch {
     const fresh = createDemoSnapshot();
@@ -179,6 +200,66 @@ export interface RemoteSnapshotRaw {
   installments?: RawRecord[];
   clients?: RawRecord[];
   cities?: RawRecord[];
+  suppliers?: RawRecord[];
+  consignmentMoves?: RawRecord[];
+  settlements?: RawRecord[];
+}
+
+const MOVE_TYPES: ConsignmentMoveType[] = ['retirada', 'venda', 'devolucao', 'ajuste', 'estorno'];
+const SETTLEMENT_STATUSES: SettlementStatus[] = ['agendado', 'parcial', 'pago', 'cancelado'];
+
+function mapRemoteConsignment(raw: RemoteSnapshotRaw): {
+  suppliers: Supplier[];
+  consignmentMoves: ConsignmentMove[];
+  settlements: ConsignmentSettlement[];
+} {
+  const suppliers: Supplier[] = (raw.suppliers ?? []).map((r) => ({
+    id: str(r.id),
+    nome: str(r.nome).trim(),
+    telefone: str(r.telefone).trim(),
+    observacao: str(r.observacao),
+    ativo: bool(r.ativo, true),
+    atualizadoEm: str(r.atualizado_em ?? r.atualizadoEm),
+  }));
+  const consignmentMoves: ConsignmentMove[] = (raw.consignmentMoves ?? []).map((r) => {
+    const tipoRaw = str(r.tipo).trim().toLowerCase() as ConsignmentMoveType;
+    return {
+      id: str(r.id),
+      registroId: str(r.registro_id ?? r.registroId),
+      data: str(r.data),
+      tipo: MOVE_TYPES.includes(tipoRaw) ? tipoRaw : 'ajuste',
+      fornecedorId: str(r.fornecedor_id ?? r.fornecedorId),
+      fornecedorNome: str(r.fornecedor_nome ?? r.fornecedorNome),
+      produtoId: str(r.produto_id ?? r.produtoId),
+      produtoNome: str(r.produto_nome ?? r.produtoNome),
+      quantidade: num(r.quantidade),
+      precoRepasse: num(r.preco_repasse ?? r.precoRepasse),
+      valorDevido: num(r.valor_devido ?? r.valorDevido),
+      vendaId: str(r.venda_id ?? r.vendaId),
+      loteId: str(r.lote_id ?? r.loteId),
+      observacao: str(r.observacao),
+    };
+  });
+  const settlements: ConsignmentSettlement[] = (raw.settlements ?? []).map((r) => {
+    const statusRaw = str(r.status).trim().toLowerCase() as SettlementStatus;
+    const valorPrevisto = num(r.valor_previsto ?? r.valorPrevisto);
+    const valorPago = num(r.valor_pago ?? r.valorPago);
+    return {
+      id: str(r.id),
+      fornecedorId: str(r.fornecedor_id ?? r.fornecedorId),
+      fornecedorNome: str(r.fornecedor_nome ?? r.fornecedorNome),
+      dataPrevista: str(r.data_prevista ?? r.dataPrevista),
+      valorPrevisto,
+      valorPago,
+      dataPagamento: str(r.data_pagamento ?? r.dataPagamento),
+      status: SETTLEMENT_STATUSES.includes(statusRaw)
+        ? statusRaw
+        : resolveSettlementStatus(valorPrevisto, valorPago),
+      formaPagamento: str(r.forma_pagamento ?? r.formaPagamento),
+      observacao: str(r.observacao),
+    };
+  });
+  return { suppliers, consignmentMoves, settlements };
 }
 
 export function mapRemoteSnapshotToApp(
@@ -344,6 +425,7 @@ export function mapRemoteSnapshotToApp(
     installments,
     clients,
     cities,
+    ...mapRemoteConsignment(raw),
   };
 }
 
@@ -426,6 +508,8 @@ export function mapSaleToRemote(input: NewSaleInput): RawRecord {
       item_nome: it.itemNome,
       quantidade: it.quantidade,
       preco_unitario: it.precoUnitario,
+      origem_estoque: it.estoqueOrigem ?? 'auto',
+      fornecedor_id: it.estoqueOrigem === 'fornecedor' ? it.fornecedorId ?? '' : '',
     })),
     installments: (input.parcelas ?? []).map((p, idx) => ({
       numero_parcela: idx + 1,
@@ -626,11 +710,13 @@ export async function persistSale(
       options.onDuplicate?.();
       return current;
     }
-    const applied = applySaleToProducts(
+    const applied = applySaleToStock(
       current.products,
       input.items,
       current.basketItems,
-      input.data
+      current.consignmentMoves,
+      { vendaId, data: input.data, timestampISO: input.data },
+      () => createId('cmov')
     );
     const valorTotal = roundMoney(
       applied.computedItems.reduce((s, i) => s + i.subtotal, 0)
@@ -769,6 +855,7 @@ export async function persistSale(
       saleItems: [...newSaleItems, ...current.saleItems],
       installments: [...newInstallments, ...current.installments],
       clients: nextClients,
+      consignmentMoves: [...current.consignmentMoves, ...applied.consignmentMoves],
     };
     saveDemoSnapshot(next);
     return next;
@@ -1036,4 +1123,255 @@ export async function runImageExtraction(
       matchedId: item.matchedId ?? '',
     })),
   };
+}
+
+/* ============================================================================
+ * Consignado
+ * ============================================================================ */
+
+export async function persistSupplier(
+  settings: AppSettings,
+  current: AppSnapshot,
+  supplier: Supplier
+): Promise<AppSnapshot> {
+  const nome = supplier.nome.trim();
+  if (!nome) throw new Error('Nome do fornecedor é obrigatório.');
+  if (settings.mode === 'demo') {
+    const id = supplier.id || createId('forn');
+    if (
+      current.suppliers.some(
+        (s) => s.id !== id && s.nome.trim().toLowerCase() === nome.toLowerCase()
+      )
+    ) {
+      throw new Error(`Já existe um fornecedor chamado "${nome}".`);
+    }
+    const saved: Supplier = {
+      ...supplier,
+      id,
+      nome,
+      telefone: supplier.telefone.trim(),
+      observacao: supplier.observacao.trim(),
+      atualizadoEm: new Date().toISOString(),
+    };
+    const exists = current.suppliers.some((s) => s.id === id);
+    const next: AppSnapshot = {
+      ...current,
+      suppliers: exists
+        ? current.suppliers.map((s) => (s.id === id ? saved : s))
+        : [...current.suppliers, saved],
+    };
+    saveDemoSnapshot(next);
+    return next;
+  }
+  const res = await postToAppsScript(settings, 'saveSupplier', {
+    supplier: {
+      id: supplier.id,
+      nome,
+      telefone: supplier.telefone.trim(),
+      observacao: supplier.observacao.trim(),
+      ativo: supplier.ativo,
+    },
+  });
+  return mapRemoteSnapshotToApp(res.data ?? {});
+}
+
+export async function persistConsignment(
+  settings: AppSettings,
+  current: AppSnapshot,
+  input: NewConsignmentInput,
+  options: PersistEntryOptions = {}
+): Promise<AppSnapshot> {
+  if (settings.mode === 'demo') {
+    if (current.consignmentMoves.some((m) => m.registroId === input.id)) {
+      options.onDuplicate?.();
+      return current;
+    }
+    const fornecedor = current.suppliers.find((s) => s.id === input.fornecedorId);
+    if (!fornecedor) throw new Error('Escolha o fornecedor.');
+    if (input.items.length === 0) throw new Error('Adicione ao menos um item.');
+    for (const it of input.items) {
+      if (!(it.quantidade > 0)) throw new Error(`Quantidade inválida para ${it.produtoNome}.`);
+      if (input.tipo === 'retirada' && !(it.precoRepasse > 0)) {
+        throw new Error(`Informe o preço de repasse de ${it.produtoNome}.`);
+      }
+    }
+    const base = { id: input.id, data: input.data, fornecedor, observacao: input.observacao.trim() };
+    const newMoves =
+      input.tipo === 'retirada'
+        ? buildPickupMoves({ ...base, items: input.items }, () => createId('cmov'))
+        : buildReturnMoves({ ...base, items: input.items }, current.consignmentMoves, () =>
+            createId('cmov')
+          );
+    const next: AppSnapshot = {
+      ...current,
+      consignmentMoves: [...current.consignmentMoves, ...newMoves],
+    };
+    saveDemoSnapshot(next);
+    return next;
+  }
+  const res = await postToAppsScript(settings, 'recordConsignment', {
+    entry: {
+      id: input.id,
+      tipo: input.tipo,
+      data: input.data,
+      fornecedor_id: input.fornecedorId,
+      observacao: input.observacao.trim(),
+    },
+    items: input.items.map((it) => ({
+      produto_id: it.produtoId,
+      produto_nome: it.produtoNome,
+      quantidade: it.quantidade,
+      preco_repasse: it.precoRepasse,
+    })),
+  });
+  if (res.duplicate) options.onDuplicate?.();
+  return mapRemoteSnapshotToApp(res.data ?? {});
+}
+
+function supplierSummary(current: AppSnapshot, fornecedorId: string) {
+  return computeSupplierConsignmentSummaries(
+    current.suppliers,
+    current.consignmentMoves,
+    current.settlements
+  ).find((s) => s.fornecedorId === fornecedorId);
+}
+
+export async function persistScheduleSettlement(
+  settings: AppSettings,
+  current: AppSnapshot,
+  input: ScheduleSettlementInput
+): Promise<AppSnapshot> {
+  if (settings.mode === 'demo') {
+    if (current.settlements.some((s) => s.id === input.id)) return current;
+    const fornecedor = current.suppliers.find((s) => s.id === input.fornecedorId);
+    const summary = supplierSummary(current, input.fornecedorId);
+    if (!fornecedor || !summary) throw new Error('Escolha o fornecedor.');
+    const valor = roundMoney(input.valorPrevisto);
+    const error = validateSettlementSchedule(summary, valor);
+    if (error) throw new Error(error);
+    const next: AppSnapshot = {
+      ...current,
+      settlements: [
+        ...current.settlements,
+        {
+          id: input.id,
+          fornecedorId: fornecedor.id,
+          fornecedorNome: fornecedor.nome,
+          dataPrevista: input.dataPrevista,
+          valorPrevisto: valor,
+          valorPago: 0,
+          dataPagamento: '',
+          status: 'agendado',
+          formaPagamento: '',
+          observacao: input.observacao.trim(),
+        },
+      ],
+    };
+    saveDemoSnapshot(next);
+    return next;
+  }
+  const res = await postToAppsScript(settings, 'scheduleSettlement', {
+    settlement: {
+      id: input.id,
+      fornecedor_id: input.fornecedorId,
+      data_prevista: input.dataPrevista,
+      valor_previsto: input.valorPrevisto,
+      observacao: input.observacao.trim(),
+    },
+  });
+  return mapRemoteSnapshotToApp(res.data ?? {});
+}
+
+export async function persistPaySettlement(
+  settings: AppSettings,
+  current: AppSnapshot,
+  input: PaySettlementInput
+): Promise<AppSnapshot> {
+  if (settings.mode === 'demo') {
+    const existing = current.settlements.find((s) => s.id === input.id);
+    if (existing?.status === 'cancelado') throw new Error('Este acerto foi cancelado.');
+    const fornecedorId = existing?.fornecedorId ?? input.fornecedorId;
+    const fornecedor = current.suppliers.find((s) => s.id === fornecedorId);
+    const summary = supplierSummary(current, fornecedorId);
+    if (!fornecedor || !summary) throw new Error('Escolha o fornecedor.');
+    const valorPago = roundMoney(input.valorPago);
+    const pagoAntes = existing?.valorPago ?? 0;
+    if (existing && Math.abs(pagoAntes - valorPago) < 0.005) return current;
+    const error = validateSettlementPayment(summary, valorPago, pagoAntes);
+    if (error) throw new Error(error);
+
+    let settlements: ConsignmentSettlement[];
+    if (existing) {
+      const previsto = Math.max(existing.valorPrevisto, valorPago);
+      settlements = current.settlements.map((s) =>
+        s.id === existing.id
+          ? {
+              ...s,
+              valorPrevisto: roundMoney(previsto),
+              valorPago,
+              dataPagamento: input.dataPagamento,
+              status: resolveSettlementStatus(previsto, valorPago, s.status),
+              formaPagamento: input.formaPagamento || s.formaPagamento,
+              observacao: input.observacao.trim() || s.observacao,
+            }
+          : s
+      );
+    } else {
+      settlements = [
+        ...current.settlements,
+        {
+          id: input.id,
+          fornecedorId: fornecedor.id,
+          fornecedorNome: fornecedor.nome,
+          dataPrevista: input.dataPagamento,
+          valorPrevisto: valorPago,
+          valorPago,
+          dataPagamento: input.dataPagamento,
+          status: 'pago',
+          formaPagamento: input.formaPagamento,
+          observacao: input.observacao.trim(),
+        },
+      ];
+    }
+    const next: AppSnapshot = { ...current, settlements };
+    saveDemoSnapshot(next);
+    return next;
+  }
+  const res = await postToAppsScript(settings, 'paySettlement', {
+    settlement: {
+      id: input.id,
+      fornecedor_id: input.fornecedorId,
+      valor_pago: input.valorPago,
+      data_pagamento: input.dataPagamento,
+      forma_pagamento: input.formaPagamento,
+      observacao: input.observacao.trim(),
+    },
+  });
+  return mapRemoteSnapshotToApp(res.data ?? {});
+}
+
+export async function persistCancelSettlement(
+  settings: AppSettings,
+  current: AppSnapshot,
+  settlementId: string
+): Promise<AppSnapshot> {
+  if (settings.mode === 'demo') {
+    const existing = current.settlements.find((s) => s.id === settlementId);
+    if (!existing) throw new Error('Acerto não encontrado.');
+    if (existing.valorPago > 0) {
+      throw new Error('Este acerto já tem pagamento e não pode ser cancelado.');
+    }
+    const next: AppSnapshot = {
+      ...current,
+      settlements: current.settlements.map((s) =>
+        s.id === settlementId ? { ...s, status: 'cancelado' } : s
+      ),
+    };
+    saveDemoSnapshot(next);
+    return next;
+  }
+  const res = await postToAppsScript(settings, 'cancelSettlement', {
+    settlement: { id: settlementId },
+  });
+  return mapRemoteSnapshotToApp(res.data ?? {});
 }

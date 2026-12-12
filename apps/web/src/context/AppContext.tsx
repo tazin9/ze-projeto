@@ -8,10 +8,14 @@ import type {
   ClientRecord,
   ClientSyncHistoryMode,
   NavTab,
+  NewConsignmentInput,
   NewPurchaseInput,
   NewSaleInput,
   OcrExtractionResult,
+  PaySettlementInput,
   Product,
+  ScheduleSettlementInput,
+  Supplier,
 } from '../types';
 import {
   DEFAULT_SETTINGS,
@@ -20,6 +24,11 @@ import {
   loadDemoSnapshot,
   loadSettings,
   persistBasket,
+  persistCancelSettlement,
+  persistConsignment,
+  persistPaySettlement,
+  persistScheduleSettlement,
+  persistSupplier,
   persistCities,
   persistClient,
   persistInstallmentPayment,
@@ -71,6 +80,11 @@ interface AppContextValue {
     mimeType: string
   ) => Promise<OcrExtractionResult>;
   resetDemo: () => void;
+  saveSupplier: (supplier: Supplier) => Promise<void>;
+  recordConsignment: (input: NewConsignmentInput) => Promise<void>;
+  scheduleSettlement: (input: ScheduleSettlementInput) => Promise<void>;
+  paySettlement: (input: PaySettlementInput) => Promise<void>;
+  cancelSettlement: (settlementId: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -351,6 +365,84 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [settings, snapshot]
   );
 
+  /** Executa uma gravação do consignado com o mesmo tratamento de loading/erro/toast. */
+  const runConsignmentMutation = useCallback(
+    async (
+      run: (onDuplicate: () => void) => Promise<typeof snapshot>,
+      successMsg: string,
+      errorMsg: string
+    ) => {
+      setIsSaving(true);
+      setErrorMessage(null);
+      try {
+        let duplicate = false;
+        const next = await run(() => {
+          duplicate = true;
+        });
+        setSnapshot(next);
+        showToast(duplicate ? DUPLICATE_ENTRY_MESSAGE : successMsg);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : errorMsg);
+        throw err;
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [showToast]
+  );
+
+  const saveSupplier = useCallback(
+    (supplier: Supplier) =>
+      runConsignmentMutation(
+        () => persistSupplier(settings, snapshot, supplier),
+        'Fornecedor salvo.',
+        'Erro ao salvar fornecedor.'
+      ),
+    [runConsignmentMutation, settings, snapshot]
+  );
+
+  const recordConsignment = useCallback(
+    (input: NewConsignmentInput) =>
+      runConsignmentMutation(
+        (onDuplicate) => persistConsignment(settings, snapshot, input, { onDuplicate }),
+        input.tipo === 'retirada'
+          ? 'Retirada consignada registrada.'
+          : 'Devolução ao fornecedor registrada.',
+        'Erro ao registrar o consignado.'
+      ),
+    [runConsignmentMutation, settings, snapshot]
+  );
+
+  const scheduleSettlement = useCallback(
+    (input: ScheduleSettlementInput) =>
+      runConsignmentMutation(
+        () => persistScheduleSettlement(settings, snapshot, input),
+        'Acerto agendado.',
+        'Erro ao agendar acerto.'
+      ),
+    [runConsignmentMutation, settings, snapshot]
+  );
+
+  const paySettlement = useCallback(
+    (input: PaySettlementInput) =>
+      runConsignmentMutation(
+        () => persistPaySettlement(settings, snapshot, input),
+        'Pagamento ao fornecedor registrado.',
+        'Erro ao registrar pagamento ao fornecedor.'
+      ),
+    [runConsignmentMutation, settings, snapshot]
+  );
+
+  const cancelSettlement = useCallback(
+    (settlementId: string) =>
+      runConsignmentMutation(
+        () => persistCancelSettlement(settings, snapshot, settlementId),
+        'Acerto cancelado.',
+        'Erro ao cancelar acerto.'
+      ),
+    [runConsignmentMutation, settings, snapshot]
+  );
+
   const resetDemo = useCallback(() => {
     const fresh = resetDemoSnapshot();
     setSnapshot(fresh);
@@ -386,6 +478,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         payInstallment,
         extractFromImage,
         resetDemo,
+        saveSupplier,
+        recordConsignment,
+        scheduleSettlement,
+        paySettlement,
+        cancelSettlement,
       }}
     >
       {children}
