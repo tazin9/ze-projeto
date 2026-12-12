@@ -8,7 +8,15 @@
 const DRIVE_FOLDER_ID = '18vMv-weiRubQw0N-ro48eVa5k_jtE8gt';
 const DEFAULT_SPREADSHEET_ID = '1qOQqy2gQp1sWYK4ehISnLhxtJjAVIoz1IREFKpsJvbk';
 const RECEIPTS_SUBFOLDER_NAME = 'Comprovantes';
-const DEFAULT_APP_PIN = '1234';
+const GENERATED_PIN_LENGTH = 8;
+const MIN_RECOMMENDED_PIN_LENGTH = 6;
+
+// Limite global de tentativas de PIN (o Web App é anônimo e não expõe IP do cliente)
+const PIN_GUARD_CACHE_KEY = 'PIN_GUARD_STATE';
+const PIN_MAX_FAILURES = 5;
+const PIN_LOCK_BASE_MINUTES = 5;
+const PIN_LOCK_MAX_MINUTES = 60;
+const PIN_GUARD_STATE_TTL_SECONDS = 21600; // 6h (máximo permitido pelo CacheService)
 const HEADER_BG_COLOR = '#059669';
 const HEADER_TEXT_COLOR = '#FFFFFF';
 const GEMINI_MODEL = 'gemini-2.5-flash';
@@ -189,14 +197,24 @@ function setupPlanilha() {
 
   getOrCreateSubfolder_(folder, RECEIPTS_SUBFOLDER_NAME);
 
-  // Define APP_PIN padrão apenas se ainda não configurado
+  // Gera um APP_PIN aleatório apenas se ainda não configurado (nunca usa PIN fixo padrão)
   const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('APP_PIN')) {
-    props.setProperty('APP_PIN', DEFAULT_APP_PIN);
+  const currentPin = String(props.getProperty('APP_PIN') || '').trim();
+  if (!currentPin) {
+    const generatedPin = generateRandomPin_(GENERATED_PIN_LENGTH);
+    props.setProperty('APP_PIN', generatedPin);
     Logger.log(
-      'AVISO DE SEGURANÇA: APP_PIN inicial definido como "' +
-        DEFAULT_APP_PIN +
-        '". Altere imediatamente em Configurações do Projeto -> Propriedades do Script.'
+      'AVISO DE SEGURANÇA: APP_PIN gerado automaticamente: "' +
+        generatedPin +
+        '". Anote-o para acessar o app. Para trocar, edite em Configurações do Projeto -> Propriedades do Script.'
+    );
+  } else if (currentPin.length < MIN_RECOMMENDED_PIN_LENGTH) {
+    Logger.log(
+      'AVISO DE SEGURANÇA: o APP_PIN atual tem menos de ' +
+        MIN_RECOMMENDED_PIN_LENGTH +
+        ' caracteres. Recomenda-se trocar por um PIN com ' +
+        MIN_RECOMMENDED_PIN_LENGTH +
+        '+ dígitos em Configurações do Projeto -> Propriedades do Script.'
     );
   }
 
@@ -228,11 +246,19 @@ function doPost(e) {
 
     const payload = JSON.parse(e.postData.contents);
     const props = PropertiesService.getScriptProperties();
-    const expectedPin = props.getProperty('APP_PIN') || DEFAULT_APP_PIN;
-    const providedPin = payload && payload.pin !== undefined && payload.pin !== null ? String(payload.pin).trim() : '';
+    const expectedPin = String(props.getProperty('APP_PIN') || '').trim();
+    if (!expectedPin) {
+      return jsonResponse_({
+        ok: false,
+        error:
+          'APP_PIN não configurado no Apps Script. Rode setupPlanilha() no editor do Apps Script ' +
+          '(ou defina APP_PIN em Configurações do Projeto -> Propriedades do Script).',
+      });
+    }
 
-    if (providedPin !== String(expectedPin).trim()) {
-      return jsonResponse_({ ok: false, error: 'PIN inválido.' });
+    const pinCheck = checkPin_(payload && payload.pin, expectedPin);
+    if (!pinCheck.ok) {
+      return jsonResponse_(pinCheck);
     }
 
     const action = String(payload.action || '').trim();
@@ -287,6 +313,140 @@ function doPost(e) {
       error: err && err.message ? err.message : String(err),
     });
   }
+}
+
+/* ============================================================================
+ * Proteção do PIN (limite global de tentativas + bloqueio temporário)
+ * ============================================================================ */
+
+/**
+ * Valida o PIN informado respeitando o bloqueio por tentativas incorretas.
+ * Durante o bloqueio o PIN nem é avaliado (nem o PIN correto libera o acesso).
+ * @return {{ok: boolean, error?: string, locked?: boolean, retryAfterSeconds?: number, remainingAttempts?: number}}
+ */
+function checkPin_(rawPin, expectedPin) {
+  const cache = CacheService.getScriptCache();
+  const lockedResponse = getPinLockResponse_(readPinGuardState_(cache), Date.now());
+  if (lockedResponse) {
+    return lockedResponse;
+  }
+
+  const providedPin = rawPin !== undefined && rawPin !== null ? String(rawPin).trim() : '';
+  if (providedPin && safeEqual_(providedPin, expectedPin)) {
+    if (cache.get(PIN_GUARD_CACHE_KEY) !== null) {
+      cache.remove(PIN_GUARD_CACHE_KEY);
+    }
+    return { ok: true };
+  }
+
+  return registerPinFailure_(cache);
+}
+
+/**
+ * Incrementa o contador global de falhas sob LockService para não perder incrementos
+ * concorrentes. A partir de PIN_MAX_FAILURES falhas, bloqueia por PIN_LOCK_BASE_MINUTES
+ * e dobra o tempo a cada nova falha após o bloqueio, até PIN_LOCK_MAX_MINUTES.
+ */
+function registerPinFailure_(cache) {
+  return withScriptLock_(function () {
+    const now = Date.now();
+    const state = readPinGuardState_(cache);
+
+    // Outra requisição concorrente pode ter acabado de ativar o bloqueio
+    const alreadyLocked = getPinLockResponse_(state, now);
+    if (alreadyLocked) {
+      return alreadyLocked;
+    }
+
+    state.failures += 1;
+    if (state.failures >= PIN_MAX_FAILURES) {
+      const lockMinutes = Math.min(
+        PIN_LOCK_MAX_MINUTES,
+        PIN_LOCK_BASE_MINUTES * Math.pow(2, state.failures - PIN_MAX_FAILURES)
+      );
+      state.lockedUntil = now + lockMinutes * 60 * 1000;
+    }
+    cache.put(PIN_GUARD_CACHE_KEY, JSON.stringify(state), PIN_GUARD_STATE_TTL_SECONDS);
+
+    const lockedNow = getPinLockResponse_(state, now);
+    if (lockedNow) {
+      return lockedNow;
+    }
+
+    const remaining = PIN_MAX_FAILURES - state.failures;
+    return {
+      ok: false,
+      error:
+        'PIN inválido. Restam ' +
+        remaining +
+        ' tentativa(s) antes do bloqueio temporário.',
+      remainingAttempts: remaining,
+    };
+  });
+}
+
+function readPinGuardState_(cache) {
+  const raw = cache.get(PIN_GUARD_CACHE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      return {
+        failures: Math.max(0, Math.floor(toNumber_(parsed.failures, 0))),
+        lockedUntil: toNumber_(parsed.lockedUntil, 0),
+      };
+    } catch (err) {
+      // Estado corrompido: recomeça a contagem
+    }
+  }
+  return { failures: 0, lockedUntil: 0 };
+}
+
+function getPinLockResponse_(state, now) {
+  if (!state || !(state.lockedUntil > now)) {
+    return null;
+  }
+  const retryAfterSeconds = Math.ceil((state.lockedUntil - now) / 1000);
+  const retryMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return {
+    ok: false,
+    error:
+      'Muitas tentativas de PIN incorretas. Tente novamente em ' + retryMinutes + ' minuto(s).',
+    locked: true,
+    retryAfterSeconds: retryAfterSeconds,
+  };
+}
+
+/**
+ * Compara duas strings em tempo constante (não encerra na primeira diferença).
+ */
+function safeEqual_(a, b) {
+  const strA = String(a);
+  const strB = String(b);
+  const len = Math.max(strA.length, strB.length);
+  let diff = strA.length ^ strB.length;
+  for (var i = 0; i < len; i++) {
+    const codeA = i < strA.length ? strA.charCodeAt(i) : 0;
+    const codeB = i < strB.length ? strB.charCodeAt(i) : 0;
+    diff |= codeA ^ codeB;
+  }
+  return diff === 0;
+}
+
+/**
+ * Gera um PIN numérico aleatório usando os dígitos hexadecimais de Utilities.getUuid()
+ * (descarta a-f e os nibbles fixos de versão/variante do UUID v4 para não enviesar a distribuição).
+ */
+function generateRandomPin_(length) {
+  let pin = '';
+  while (pin.length < length) {
+    const hex = Utilities.getUuid().replace(/-/g, '');
+    for (var i = 0; i < hex.length && pin.length < length; i++) {
+      if (i === 12 || i === 16) continue;
+      const digit = parseInt(hex.charAt(i), 16);
+      if (digit < 10) pin += String(digit);
+    }
+  }
+  return pin;
 }
 
 /* ============================================================================
@@ -431,6 +591,17 @@ function handleRecordPurchase_(ss, payload) {
     const purchasesSheet = getRequiredSheet_(ss, 'Compras');
     const purchaseItemsSheet = getRequiredSheet_(ss, 'CompraItens');
 
+    // Idempotência: reenvio da mesma compra (mesmo id) não grava nada de novo
+    const requestedPurchaseId = String(purchase.id || '').trim();
+    if (requestedPurchaseId && sheetHasId_(purchasesSheet, requestedPurchaseId)) {
+      return {
+        ok: true,
+        purchaseId: requestedPurchaseId,
+        duplicate: true,
+        data: readAllData_(ss),
+      };
+    }
+
     const products = readSheetObjects_(productsSheet, SHEET_SCHEMAS.Produtos);
     const productById = indexById_(products, 'id');
 
@@ -533,6 +704,17 @@ function handleRecordSale_(ss, payload) {
     const saleItemsSheet = getRequiredSheet_(ss, 'VendaItens');
     const installmentsSheet = getRequiredSheet_(ss, 'FiadoParcelas');
 
+    // Idempotência: reenvio da mesma venda (mesmo id) não grava nem baixa estoque de novo
+    const requestedSaleId = String(sale.id || '').trim();
+    if (requestedSaleId && sheetHasId_(salesSheet, requestedSaleId)) {
+      return {
+        ok: true,
+        saleId: requestedSaleId,
+        duplicate: true,
+        data: readAllData_(ss),
+      };
+    }
+
     const products = readSheetObjects_(productsSheet, SHEET_SCHEMAS.Produtos);
     const baskets = readSheetObjects_(basketsSheet, SHEET_SCHEMAS.Cestas);
     const basketItems = readSheetObjects_(basketItemsSheet, SHEET_SCHEMAS.CestaItens);
@@ -550,11 +732,6 @@ function handleRecordSale_(ss, payload) {
     const nowIso = new Date().toISOString();
     const saleId = String(sale.id || '').trim() || generateId_('venda');
     const saleDate = normalizeDateString_(sale.data || nowIso.slice(0, 10));
-
-    let fotoUrl = String(sale.foto_url || '').trim();
-    if (payload.photoBase64) {
-      fotoUrl = saveReceiptPhoto_(payload.photoBase64, payload.photoMimeType || 'image/jpeg', 'venda');
-    }
 
     let computedTotal = 0;
     let computedCostTotal = 0;
@@ -641,8 +818,24 @@ function handleRecordSale_(ss, payload) {
         ? 0
         : valorTotal;
 
+    if (valorPago < 0) {
+      return { ok: false, error: 'O valor pago (entrada) não pode ser negativo.' };
+    }
+    // Pagou a mais (ex.: troco): a venda fica quitada, sem saldo para parcelar.
     if (valorPago > valorTotal) {
       valorPago = valorTotal;
+    }
+
+    // Parcelas precisam fechar exatamente com o saldo (total − entrada). Validado ANTES de
+    // qualquer escrita (foto no Drive, cliente, estoque, vendas).
+    const installmentsError = validateSaleInstallments_(installmentsInput, valorTotal, valorPago);
+    if (installmentsError) {
+      return { ok: false, error: installmentsError };
+    }
+
+    let fotoUrl = String(sale.foto_url || '').trim();
+    if (payload.photoBase64) {
+      fotoUrl = saveReceiptPhoto_(payload.photoBase64, payload.photoMimeType || 'image/jpeg', 'venda');
     }
 
     const statusPagamento = resolvePaymentStatus_(valorTotal, valorPago);
@@ -763,8 +956,10 @@ function handleRecordSale_(ss, payload) {
       const remainingToFinance = round2_(Math.max(0, valorTotal - valorPago));
       if (installmentsInput.length > 0) {
         installmentsInput.forEach(function (inst, index) {
-          const valPrev = round2_(toNumber_(inst.valor_previsto !== undefined ? inst.valor_previsto : inst.amount, 0));
-          const valPaid = round2_(toNumber_(inst.valor_pago, 0));
+          const valPrev = installmentExpectedValue_(inst);
+          // Parcelas novas nascem sem pagamento: a entrada fica em Vendas.valor_pago
+          // (validateSaleInstallments_ recusa valor_pago > 0 vindo do cliente).
+          const valPaid = 0;
           installmentRows.push({
             id: String(inst.id || '').trim() || generateId_('parc'),
             venda_id: saleId,
@@ -774,7 +969,7 @@ function handleRecordSale_(ss, payload) {
             data_prevista: normalizeDateString_(inst.data_prevista || inst.date || saleDate),
             valor_previsto: valPrev,
             valor_pago: valPaid,
-            data_pagamento: valPaid > 0 ? normalizeDateString_(inst.data_pagamento || saleDate) : '',
+            data_pagamento: '',
             status: resolveInstallmentStatus_(valPrev, valPaid),
             cidade: cidade,
             cliente_id: resolvedClientId,
@@ -864,7 +1059,9 @@ function handlePayInstallment_(ss, payload) {
       .getRange(idx + 2, 1, 1, SHEET_SCHEMAS.FiadoParcelas.headers.length)
       .setValues([objectToRow_(target, SHEET_SCHEMAS.FiadoParcelas.headers)]);
 
-    // Recalcula valor_pago e status_pagamento na venda pai preservando eventual entrada inicial
+    // Atualiza valor_pago da venda pai pela DIFERENÇA paga nesta parcela (preserva a entrada e
+    // não infla o pago quando as parcelas antigas não fecham com o saldo da venda).
+    const installmentDelta = round2_(newPaid - currentPaid);
     const sales = readSheetObjects_(salesSheet, SHEET_SCHEMAS.Vendas);
     const saleIdx = sales.findIndex(function (s) {
       return s.id === target.venda_id;
@@ -872,20 +1069,12 @@ function handlePayInstallment_(ss, payload) {
 
     if (saleIdx >= 0) {
       const parentSale = sales[saleIdx];
-      const saleInstallments = installments.filter(function (inst) {
-        return inst.venda_id === parentSale.id;
-      });
-
-      const totalInstallmentsExpected = saleInstallments.reduce(function (acc, inst) {
-        return acc + toNumber_(inst.valor_previsto, 0);
-      }, 0);
-      const totalInstallmentsPaid = saleInstallments.reduce(function (acc, inst) {
-        return acc + toNumber_(inst.valor_pago, 0);
-      }, 0);
-
       const saleTotal = toNumber_(parentSale.valor_total, 0);
-      const upfrontPaid = Math.max(0, round2_(saleTotal - totalInstallmentsExpected));
-      const updatedSalePaid = Math.min(saleTotal, round2_(upfrontPaid + totalInstallmentsPaid));
+      const salePaidBefore = toNumber_(parentSale.valor_pago, 0);
+      const updatedSalePaid = Math.min(
+        saleTotal,
+        Math.max(0, round2_(salePaidBefore + installmentDelta))
+      );
 
       parentSale.valor_pago = updatedSalePaid;
       parentSale.status_pagamento = resolvePaymentStatus_(saleTotal, updatedSalePaid);
@@ -1466,6 +1655,24 @@ function readSheetObjects_(sheet, schema) {
   return result;
 }
 
+/**
+ * Verifica se a coluna `id` (1ª coluna) da aba já contém o id informado.
+ * Lê só a coluna de ids para manter a checagem barata.
+ */
+function sheetHasId_(sheet, id) {
+  const target = String(id || '').trim();
+  if (!target) return false;
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+  const values = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0] === null || values[i][0] === undefined ? '' : values[i][0]).trim() === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function objectToRow_(obj, headers) {
   return headers.map(function (h) {
     const val = obj[h];
@@ -1572,6 +1779,53 @@ function addDaysIso_(isoDate, days) {
   if (parts.length !== 3) return isoDate;
   const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]) + days);
   return Utilities.formatDate(dt, 'America/Sao_Paulo', 'yyyy-MM-dd');
+}
+
+function installmentExpectedValue_(inst) {
+  return round2_(toNumber_(inst.valor_previsto !== undefined ? inst.valor_previsto : inst.amount, 0));
+}
+
+function formatMoneyBR_(n) {
+  return 'R$ ' + round2_(n).toFixed(2).replace('.', ',');
+}
+
+/**
+ * Valida as parcelas informadas numa venda contra o saldo (total − entrada).
+ * Retorna a mensagem de erro (PT-BR) ou '' quando está tudo certo.
+ * Sem parcelas informadas não há o que validar (o fiado gera 1 parcela de 30 dias).
+ */
+function validateSaleInstallments_(installmentsInput, valorTotal, valorPago) {
+  if (!installmentsInput || installmentsInput.length === 0) return '';
+
+  const saldo = round2_(Math.max(0, valorTotal - valorPago));
+  if (saldo <= 0.009) {
+    return 'Esta venda já está totalmente paga (sem saldo a receber), então não pode ter parcelas.';
+  }
+
+  let soma = 0;
+  for (let i = 0; i < installmentsInput.length; i++) {
+    const inst = installmentsInput[i] || {};
+    const valPrev = installmentExpectedValue_(inst);
+    if (!(valPrev > 0)) {
+      return 'A parcela ' + (i + 1) + ' precisa ter valor maior que zero.';
+    }
+    if (toNumber_(inst.valor_pago, 0) > 0) {
+      return (
+        'A parcela ' + (i + 1) + ' já veio com valor pago. Lance o valor recebido na hora como entrada da venda.'
+      );
+    }
+    soma += valPrev;
+  }
+  soma = round2_(soma);
+
+  if (Math.abs(soma - saldo) > 0.01 + 1e-9) {
+    return (
+      'A soma das parcelas (' + formatMoneyBR_(soma) + ') não fecha com o saldo a receber (' +
+      formatMoneyBR_(saldo) + ' = total ' + formatMoneyBR_(valorTotal) + ' − entrada ' +
+      formatMoneyBR_(valorPago) + '). Ajuste os valores das parcelas.'
+    );
+  }
+  return '';
 }
 
 function resolvePaymentStatus_(total, paid) {

@@ -24,9 +24,12 @@ import type {
 import {
   applyInstallmentPayment,
   applyPurchaseToProducts,
+  applyInstallmentDeltaToSalePaid,
   applySaleToProducts,
   computeInstallmentStatus,
+  resolveSalePaymentStatus,
   roundMoney,
+  validateInstallmentPlan,
 } from '../lib/calculations';
 import {
   AVAILABLE_CITY_COLORS,
@@ -383,6 +386,7 @@ export function mapBasketToRemote(basket: Basket, items: BasketItem[]): {
 export function mapPurchaseToRemote(input: NewPurchaseInput): RawRecord {
   return {
     purchase: {
+      id: input.id || undefined,
       data: input.data,
       fornecedor: input.fornecedor,
       observacao: input.observacao,
@@ -402,6 +406,7 @@ export function mapPurchaseToRemote(input: NewPurchaseInput): RawRecord {
 export function mapSaleToRemote(input: NewSaleInput): RawRecord {
   return {
     sale: {
+      id: input.id || undefined,
       data: input.data,
       cliente_id: input.clienteId || '',
       cliente_nome: input.clienteNome,
@@ -433,6 +438,8 @@ export function mapSaleToRemote(input: NewSaleInput): RawRecord {
 interface AppsScriptResponse extends RawRecord {
   ok: boolean;
   error?: string;
+  /** true quando o Apps Script reconheceu um reenvio de venda/compra já gravada. */
+  duplicate?: boolean;
   data?: RemoteSnapshotRaw;
   extracted?: OcrExtractionResult;
   companyName?: string;
@@ -539,13 +546,27 @@ export async function persistBasket(
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 
+export const DUPLICATE_ENTRY_MESSAGE =
+  'Este lançamento já tinha sido registrado. Nada foi gravado de novo.';
+
+export interface PersistEntryOptions {
+  /** Chamado quando o lançamento (mesmo id) já existia e nada foi gravado de novo. */
+  onDuplicate?: () => void;
+}
+
 export async function persistPurchase(
   settings: AppSettings,
   current: AppSnapshot,
-  input: NewPurchaseInput
+  input: NewPurchaseInput,
+  options: PersistEntryOptions = {}
 ): Promise<AppSnapshot> {
   if (settings.mode === 'demo') {
-    const compraId = createId('comp');
+    const compraId = input.id?.trim() || createId('comp');
+    // Idempotência: reenvio do mesmo lançamento não grava nem movimenta estoque de novo
+    if (current.purchases.some((p) => p.id === compraId)) {
+      options.onDuplicate?.();
+      return current;
+    }
     const newItems = input.items.map((item) => ({
       id: createId('ci'),
       compraId,
@@ -588,16 +609,23 @@ export async function persistPurchase(
     'recordPurchase',
     mapPurchaseToRemote(input)
   );
+  if (res.duplicate) options.onDuplicate?.();
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 
 export async function persistSale(
   settings: AppSettings,
   current: AppSnapshot,
-  input: NewSaleInput
+  input: NewSaleInput,
+  options: PersistEntryOptions = {}
 ): Promise<AppSnapshot> {
   if (settings.mode === 'demo') {
-    const vendaId = createId('vnd');
+    const vendaId = input.id?.trim() || createId('vnd');
+    // Idempotência: reenvio da mesma venda não grava nem baixa estoque de novo
+    if (current.sales.some((s) => s.id === vendaId)) {
+      options.onDuplicate?.();
+      return current;
+    }
     const applied = applySaleToProducts(
       current.products,
       input.items,
@@ -609,14 +637,19 @@ export async function persistSale(
     );
 
     const isFiado = input.formaPagamento === 'fiado';
+    if (isFiado && input.valorPagoInicial < 0) {
+      throw new Error('O valor pago (entrada) não pode ser negativo.');
+    }
     const valorPago = isFiado
       ? roundMoney(Math.min(valorTotal, input.valorPagoInicial))
       : valorTotal;
-    let statusPagamento: SalePaymentStatus = 'pago';
-    if (isFiado) {
-      if (valorPago <= 0) statusPagamento = 'pendente';
-      else if (valorPago + 0.01 < valorTotal) statusPagamento = 'parcial';
+    // Mesma regra do Code.gs: parcelas precisam fechar com o saldo (total − entrada).
+    const installmentsError = validateInstallmentPlan(valorTotal, valorPago, input.parcelas ?? []);
+    if (installmentsError) {
+      throw new Error(installmentsError);
     }
+    const statusPagamento: SalePaymentStatus = resolveSalePaymentStatus(valorTotal, valorPago);
+    const saldoAReceber = roundMoney(Math.max(0, valorTotal - valorPago));
 
     const newSaleItems = applied.computedItems.map((ci) => ({
       id: createId('vi'),
@@ -683,12 +716,14 @@ export async function persistSale(
     const newInstallments = isFiado
       ? (input.parcelas && input.parcelas.length > 0
           ? input.parcelas
-          : [
+          : saldoAReceber > 0.009
+          ? [
               {
                 dataPrevista: input.data,
-                valorPrevisto: roundMoney(valorTotal - valorPago),
+                valorPrevisto: saldoAReceber,
               },
             ]
+          : []
         ).map((p, idx) => ({
           id: createId('fp'),
           vendaId,
@@ -740,6 +775,7 @@ export async function persistSale(
   }
 
   const res = await postToAppsScript(settings, 'recordSale', mapSaleToRemote(input));
+  if (res.duplicate) options.onDuplicate?.();
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 
@@ -931,22 +967,27 @@ export async function persistInstallmentPayment(
   if (settings.mode === 'demo') {
     const today = getTodayISO();
     let targetVendaId = '';
+    let installmentPaidBefore = 0;
+    let installmentPaidAfter = 0;
     const updatedInstallments = current.installments.map((inst) => {
       if (inst.id !== installmentId) return inst;
       targetVendaId = inst.vendaId;
-      return applyInstallmentPayment(inst, amountPaidNow, paymentDateISO, today);
+      const paid = applyInstallmentPayment(inst, amountPaidNow, paymentDateISO, today);
+      installmentPaidBefore = inst.valorPago;
+      installmentPaidAfter = paid.valorPago;
+      return paid;
     });
 
+    // Mesma regra do Code.gs: soma só a diferença paga nesta parcela ao valor pago da venda.
     const updatedSales = current.sales.map((sale) => {
       if (sale.id !== targetVendaId) return sale;
-      const saleInsts = updatedInstallments.filter((i) => i.vendaId === sale.id);
-      const pending = roundMoney(
-        saleInsts.reduce((sum, i) => sum + Math.max(0, i.valorPrevisto - i.valorPago), 0)
+      const valorPago = applyInstallmentDeltaToSalePaid(
+        sale.valorTotal,
+        sale.valorPago,
+        installmentPaidBefore,
+        installmentPaidAfter
       );
-      const valorPago = roundMoney(Math.max(0, sale.valorTotal - pending));
-      const statusPagamento: SalePaymentStatus =
-        pending <= 0.01 ? 'pago' : valorPago > 0 ? 'parcial' : 'pendente';
-      return { ...sale, valorPago, statusPagamento };
+      return { ...sale, valorPago, statusPagamento: resolveSalePaymentStatus(sale.valorTotal, valorPago) };
     });
 
     const next: AppSnapshot = {

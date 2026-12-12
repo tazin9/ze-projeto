@@ -8,6 +8,9 @@ export function PinLockModal() {
 
   if (!isPinLocked) return null;
 
+  // O backend bloqueia temporariamente após várias tentativas erradas (o PIN salvo não é apagado)
+  const isTemporarilyBlocked = Boolean(errorMessage && errorMessage.startsWith('Muitas tentativas'));
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!pinInput.trim()) return;
@@ -47,13 +50,24 @@ export function PinLockModal() {
               autoFocus
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
-              placeholder="••••"
+              placeholder="••••••"
               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-center text-lg tracking-widest text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
 
-          {errorMessage ? (
-            <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+          {errorMessage && isTemporarilyBlocked ? (
+            <div
+              role="alert"
+              className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+            >
+              <p className="font-semibold">Acesso temporariamente bloqueado</p>
+              <p className="mt-0.5">{errorMessage}</p>
+            </div>
+          ) : errorMessage ? (
+            <p
+              role="alert"
+              className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+            >
               {errorMessage}
             </p>
           ) : null}

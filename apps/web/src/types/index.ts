@@ -194,6 +194,8 @@ export interface OcrExtractionResult {
 }
 
 export interface NewPurchaseInput {
+  /** Id gerado no cliente; mantido estável em reenvios do mesmo lançamento (idempotência). */
+  id?: string;
   data: string;
   fornecedor: string;
   observacao: string;
@@ -209,6 +211,8 @@ export interface NewPurchaseInput {
 }
 
 export interface NewSaleInput {
+  /** Id gerado no cliente; mantido estável em reenvios do mesmo lançamento (idempotência). */
+  id?: string;
   data: string;
   clienteId?: string;
   clienteNome: string;

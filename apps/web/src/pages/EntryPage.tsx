@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -17,7 +17,9 @@ import {
   addDaysToISO,
   buildPresetInstallmentSchedule,
   calculateBasketCost,
+  MONEY_TOLERANCE,
   roundMoney,
+  validateInstallmentPlan,
 } from '../lib/calculations';
 import { createId, formatCurrency, formatDateBR, getTodayISO } from '../lib/formatters';
 import { compressImageFile, type CompressedImage } from '../lib/imageUtils';
@@ -90,6 +92,12 @@ export function EntryPage() {
   const [ocrDone, setOcrDone] = useState(false);
 
   const [lines, setLines] = useState<DraftLine[]>([]);
+
+  // Idempotência: id do lançamento gerado uma vez por formulário e reaproveitado em
+  // reenvios (erro de rede, retry); só é renovado após sucesso ou limpeza do formulário.
+  const pendingEntryIdRef = useRef<string | null>(null);
+  // Guarda síncrona contra duplo clique/duplo submit enquanto um envio está em andamento.
+  const submittingRef = useRef(false);
 
   const [installments, setInstallments] = useState<DraftInstallment[]>([
     { key: 'inst_1', presetDays: 0, dataPrevista: getTodayISO(), valorPrevisto: 0 },
@@ -203,7 +211,9 @@ export function EntryPage() {
   }, [activeCity, cityTouchedManually]);
 
   const totalAmount = useMemo(
-    () => roundMoney(lines.reduce((s, l) => s + l.quantidade * l.valorUnitario, 0)),
+    // Soma dos subtotais já arredondados, igual ao Code.gs/modo demo (evita diferença de centavos
+    // entre o saldo mostrado aqui e o saldo usado para validar as parcelas).
+    () => roundMoney(lines.reduce((s, l) => s + roundMoney(l.quantidade * l.valorUnitario), 0)),
     [lines]
   );
 
@@ -226,6 +236,14 @@ export function EntryPage() {
     );
   }, [mode, totalAmount, initialPaid, date, installmentCount, firstDueDays, hasCustomInstallments]);
 
+  // Aviso ao vivo quando a soma das parcelas não fecha com o saldo (total − entrada).
+  const installmentsGap = useMemo(() => {
+    const saldo = roundMoney(Math.max(0, totalAmount - initialPaid));
+    if (saldo <= MONEY_TOLERANCE) return null;
+    const soma = roundMoney(installments.reduce((acc, inst) => acc + roundMoney(inst.valorPrevisto || 0), 0));
+    return Math.abs(soma - saldo) > MONEY_TOLERANCE + 1e-9 ? { soma, saldo } : null;
+  }, [installments, totalAmount, initialPaid]);
+
   const estimatedProfit = useMemo(() => {
     if (mode !== 'venda') return 0;
     const prodMap = new Map(snapshot.products.map((p) => [p.id, p]));
@@ -241,6 +259,7 @@ export function EntryPage() {
   }, [lines, mode, snapshot.basketItems, snapshot.products, totalAmount]);
 
   function switchMode(nextMode: 'venda' | 'compra') {
+    pendingEntryIdRef.current = null;
     setMode(nextMode);
     setOcrDone(false);
     setOcrError(null);
@@ -283,6 +302,8 @@ export function EntryPage() {
   }
 
   async function processPhotoFile(file: File) {
+    // Nova foto substitui o conteúdo do formulário: trata como um novo lançamento.
+    pendingEntryIdRef.current = null;
     setOcrError(null);
     setFormError(null);
     setIsExtracting(true);
@@ -376,6 +397,7 @@ export function EntryPage() {
   }
 
   async function handleDemoSimulateOcr() {
+    pendingEntryIdRef.current = null;
     setOcrError(null);
     setFormError(null);
     setIsExtracting(true);
@@ -636,87 +658,123 @@ export function EntryPage() {
       return;
     }
 
-    if (mode === 'compra') {
-      await recordPurchase({
-        data: date,
-        fornecedor: partyName.trim() || 'Fornecedor avulso',
-        observacao: notes.trim(),
-        origem: origin,
-        photoBase64: photo?.base64,
-        photoMimeType: photo?.mimeType,
-        items: validLines.map((l) => ({
-          produtoId: l.itemId,
-          produtoNome: l.itemNome,
-          quantidade: l.quantidade,
-          custoUnitario: l.valorUnitario,
-        })),
-      });
-    } else {
-      const isFiado = paymentMethod === 'fiado';
+    // Parcelas da venda: calculadas e validadas ANTES de enviar (mesma regra do Code.gs).
+    const isFiado = paymentMethod === 'fiado';
+    let cleanInstallments: Array<{ dataPrevista: string; valorPrevisto: number }> = [];
+    if (mode === 'venda') {
+      if (isFiado && initialPaid < 0) {
+        setFormError('A entrada paga na hora não pode ser negativa.');
+        return;
+      }
       const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
-      let cleanInstallments =
-        isFiado && pending > 0.01
-          ? installments
-              .filter((inst) => inst.valorPrevisto > 0)
-              .map((inst) => ({
-                dataPrevista: inst.dataPrevista,
-                valorPrevisto: inst.valorPrevisto,
-              }))
-          : [];
-
-      if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
-        cleanInstallments = buildPresetInstallmentSchedule(
-          date,
-          installmentCount,
-          firstDueDays || 30,
-          pending
-        ).map((inst) => ({
+      if (isFiado && pending > 0.01) {
+        if (installments.some((inst) => !(inst.valorPrevisto > 0))) {
+          setOpenSections((prev) => ({ ...prev, schedule: true }));
+          setFormError('Cada parcela precisa ter valor maior que zero. Ajuste ou remova a parcela zerada.');
+          return;
+        }
+        cleanInstallments = installments.map((inst) => ({
           dataPrevista: inst.dataPrevista,
           valorPrevisto: inst.valorPrevisto,
         }));
+        if (cleanInstallments.length === 0) {
+          cleanInstallments = buildPresetInstallmentSchedule(
+            date,
+            installmentCount,
+            firstDueDays || 30,
+            pending
+          ).map((inst) => ({
+            dataPrevista: inst.dataPrevista,
+            valorPrevisto: inst.valorPrevisto,
+          }));
+        }
+        const installmentsError = validateInstallmentPlan(
+          totalAmount,
+          Math.min(totalAmount, initialPaid),
+          cleanInstallments
+        );
+        if (installmentsError) {
+          setOpenSections((prev) => ({ ...prev, schedule: true }));
+          setFormError(installmentsError);
+          return;
+        }
       }
-
-      const scheduleNoteParts: string[] = [];
-      if (installmentCount > 1 || firstDueDays > 0) {
-        const daysLabel = installments
-          .map((inst) =>
-            inst.presetDays === 'custom'
-              ? formatDateBR(inst.dataPrevista)
-              : inst.presetDays === 0
-              ? 'Hoje'
-              : `${inst.presetDays}d`
-          )
-          .join('/');
-        scheduleNoteParts.push(`${installments.length}x (${daysLabel})`);
-      }
-      const combinedNotes = [notes.trim(), ...scheduleNoteParts]
-        .filter(Boolean)
-        .join(' | ');
-
-      await recordSale({
-        data: date,
-        clienteId: selectedClientId || undefined,
-        clienteNome: partyName.trim() || 'Consumidor Final',
-        clienteTelefone: partyPhone.trim(),
-        cidadeId: cityId,
-        cidade: selectedCityObj?.nome ?? '',
-        formaPagamento: paymentMethod,
-        valorPagoInicial: isFiado ? initialPaid : totalAmount,
-        observacao: combinedNotes,
-        origem: origin,
-        photoBase64: photo?.base64,
-        photoMimeType: photo?.mimeType,
-        items: validLines.map((l) => ({
-          tipo: l.tipo,
-          itemId: l.itemId,
-          itemNome: l.itemNome,
-          quantidade: l.quantidade,
-          precoUnitario: l.valorUnitario,
-        })),
-        parcelas: cleanInstallments,
-      });
     }
 
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    if (!pendingEntryIdRef.current) {
+      pendingEntryIdRef.current = createId(mode === 'venda' ? 'vnd' : 'comp');
+    }
+    const entryId = pendingEntryIdRef.current;
+
+    try {
+      if (mode === 'compra') {
+        await recordPurchase({
+          id: entryId,
+          data: date,
+          fornecedor: partyName.trim() || 'Fornecedor avulso',
+          observacao: notes.trim(),
+          origem: origin,
+          photoBase64: photo?.base64,
+          photoMimeType: photo?.mimeType,
+          items: validLines.map((l) => ({
+            produtoId: l.itemId,
+            produtoNome: l.itemNome,
+            quantidade: l.quantidade,
+            custoUnitario: l.valorUnitario,
+          })),
+        });
+      } else {
+        const scheduleNoteParts: string[] = [];
+        if (installmentCount > 1 || firstDueDays > 0) {
+          const daysLabel = installments
+            .map((inst) =>
+              inst.presetDays === 'custom'
+                ? formatDateBR(inst.dataPrevista)
+                : inst.presetDays === 0
+                ? 'Hoje'
+                : `${inst.presetDays}d`
+            )
+            .join('/');
+          scheduleNoteParts.push(`${installments.length}x (${daysLabel})`);
+        }
+        const combinedNotes = [notes.trim(), ...scheduleNoteParts]
+          .filter(Boolean)
+          .join(' | ');
+
+        await recordSale({
+          id: entryId,
+          data: date,
+          clienteId: selectedClientId || undefined,
+          clienteNome: partyName.trim() || 'Consumidor Final',
+          clienteTelefone: partyPhone.trim(),
+          cidadeId: cityId,
+          cidade: selectedCityObj?.nome ?? '',
+          formaPagamento: paymentMethod,
+          valorPagoInicial: isFiado ? initialPaid : totalAmount,
+          observacao: combinedNotes,
+          origem: origin,
+          photoBase64: photo?.base64,
+          photoMimeType: photo?.mimeType,
+          items: validLines.map((l) => ({
+            tipo: l.tipo,
+            itemId: l.itemId,
+            itemNome: l.itemNome,
+            quantidade: l.quantidade,
+            precoUnitario: l.valorUnitario,
+          })),
+          parcelas: cleanInstallments,
+        });
+      }
+    } catch {
+      // Erro já exibido pelo AppContext; mantém o mesmo id para o reenvio ser idempotente.
+      return;
+    } finally {
+      submittingRef.current = false;
+    }
+
+    pendingEntryIdRef.current = null;
     setActiveTab('history');
   }
 
@@ -1266,6 +1324,16 @@ export function EntryPage() {
                     </div>
                   ))}
                 </div>
+
+                {paymentMethod === 'fiado' && installmentsGap !== null ? (
+                  <p
+                    role="status"
+                    className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                  >
+                    As parcelas somam {formatCurrency(installmentsGap.soma)}, mas o saldo a receber é{' '}
+                    {formatCurrency(installmentsGap.saldo)} (total − entrada). Ajuste os valores antes de salvar.
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </section>
