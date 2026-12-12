@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { ModalOverlay } from './ModalOverlay';
 
 interface DetailModalProps {
   open: boolean;
@@ -20,26 +21,19 @@ export function DetailModal({
   children,
   footer,
 }: DetailModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  const titleId = useId();
 
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
+    <ModalOverlay
+      onClose={onClose}
+      closeOnBackdrop
+      placement="sheet"
+      ariaLabelledBy={titleId}
     >
       <div
-        className="animate-modal-pop max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+        className="animate-modal-pop max-h-[92dvh] w-full overscroll-contain outline-none sm:max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:p-5 dark:border-slate-800 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -50,7 +44,7 @@ export function DetailModal({
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
+              <h2 id={titleId} className="text-base font-bold text-slate-900 dark:text-slate-50">
                 {title}
               </h2>
               {badge}
@@ -79,6 +73,6 @@ export function DetailModal({
           </div>
         ) : null}
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

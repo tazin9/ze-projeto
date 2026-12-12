@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Lock } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { ModalOverlay, MODAL_PANEL_SCROLL } from '../ui/ModalOverlay';
 
 export function PinLockModal() {
   const { isPinLocked, unlockWithPin, isLoading, errorMessage, updateSettings } = useApp();
@@ -18,13 +19,8 @@ export function PinLockModal() {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="pin-lock-title"
-    >
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+    <ModalOverlay ariaLabelledBy="pin-lock-title">
+      <div className={`${MODAL_PANEL_SCROLL} w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900`}>
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
           <Lock className="h-6 w-6" />
         </div>
@@ -89,6 +85,6 @@ export function PinLockModal() {
           </button>
         </form>
       </div>
-    </div>
+    </ModalOverlay>
   );
 }

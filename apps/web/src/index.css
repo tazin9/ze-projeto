@@ -69,7 +69,9 @@
 }
 
 .animate-fade-in {
-  animation: fadeInUp 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* "backwards" (e não "both"): ao terminar, não deixa transform aplicado no
+     wrapper da página, senão ele vira referência de `position: fixed`. */
+  animation: fadeInUp 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-modal-pop {

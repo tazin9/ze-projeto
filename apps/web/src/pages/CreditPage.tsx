@@ -14,6 +14,7 @@ import { CityBadge } from '../components/ui/CityBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { DetailModal } from '../components/ui/DetailModal';
 import { filterInstallmentsByCity, resolveInstallmentCityName } from '../lib/cities';
+import { ModalOverlay, MODAL_PANEL_SCROLL } from '../components/ui/ModalOverlay';
 
 type StatusFilter = 'open' | 'Atrasado' | 'Pago' | 'all';
 
@@ -274,14 +275,10 @@ export function CreditPage() {
       )}
 
       {payingTarget ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-        >
+        <ModalOverlay onClose={() => setPayingTarget(null)}>
           <form
             onSubmit={handleConfirmPayment}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${MODAL_PANEL_SCROLL} w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-sm font-bold">Receber Pagamento — {payingTarget.clienteNome}</h2>
@@ -342,7 +339,7 @@ export function CreditPage() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
 
       <DetailModal

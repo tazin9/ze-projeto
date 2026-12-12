@@ -30,6 +30,7 @@ import { StatusBadge } from '../components/ui/StatusBadge';
 import { CityBadge } from '../components/ui/CityBadge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { DetailModal } from '../components/ui/DetailModal';
+import { ModalOverlay, MODAL_PANEL_SCROLL } from '../components/ui/ModalOverlay';
 
 type ClientSort = 'spent' | 'profit' | 'count' | 'credit';
 
@@ -511,15 +512,10 @@ export function ClientsPage() {
 
       {/* Modal de Cadastro / Edição de Cliente & Tag de Cidade */}
       {editor ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Cadastro de cliente"
-        >
+        <ModalOverlay onClose={() => setEditor(null)} ariaLabel="Cadastro de cliente">
           <form
             onSubmit={handleSaveClient}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className={`${MODAL_PANEL_SCROLL} w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900`}
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">
@@ -689,7 +685,7 @@ export function ClientsPage() {
               </button>
             </div>
           </form>
-        </div>
+        </ModalOverlay>
       ) : null}
     </div>
   );
