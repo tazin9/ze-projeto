@@ -591,6 +591,17 @@ function handleRecordPurchase_(ss, payload) {
     const purchasesSheet = getRequiredSheet_(ss, 'Compras');
     const purchaseItemsSheet = getRequiredSheet_(ss, 'CompraItens');
 
+    // Idempotência: reenvio da mesma compra (mesmo id) não grava nada de novo
+    const requestedPurchaseId = String(purchase.id || '').trim();
+    if (requestedPurchaseId && sheetHasId_(purchasesSheet, requestedPurchaseId)) {
+      return {
+        ok: true,
+        purchaseId: requestedPurchaseId,
+        duplicate: true,
+        data: readAllData_(ss),
+      };
+    }
+
     const products = readSheetObjects_(productsSheet, SHEET_SCHEMAS.Produtos);
     const productById = indexById_(products, 'id');
 
@@ -692,6 +703,17 @@ function handleRecordSale_(ss, payload) {
     const salesSheet = getRequiredSheet_(ss, 'Vendas');
     const saleItemsSheet = getRequiredSheet_(ss, 'VendaItens');
     const installmentsSheet = getRequiredSheet_(ss, 'FiadoParcelas');
+
+    // Idempotência: reenvio da mesma venda (mesmo id) não grava nem baixa estoque de novo
+    const requestedSaleId = String(sale.id || '').trim();
+    if (requestedSaleId && sheetHasId_(salesSheet, requestedSaleId)) {
+      return {
+        ok: true,
+        saleId: requestedSaleId,
+        duplicate: true,
+        data: readAllData_(ss),
+      };
+    }
 
     const products = readSheetObjects_(productsSheet, SHEET_SCHEMAS.Produtos);
     const baskets = readSheetObjects_(basketsSheet, SHEET_SCHEMAS.Cestas);
@@ -1624,6 +1646,24 @@ function readSheetObjects_(sheet, schema) {
     result.push(obj);
   }
   return result;
+}
+
+/**
+ * Verifica se a coluna `id` (1ª coluna) da aba já contém o id informado.
+ * Lê só a coluna de ids para manter a checagem barata.
+ */
+function sheetHasId_(sheet, id) {
+  const target = String(id || '').trim();
+  if (!target) return false;
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return false;
+  const values = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0] === null || values[i][0] === undefined ? '' : values[i][0]).trim() === target) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function objectToRow_(obj, headers) {

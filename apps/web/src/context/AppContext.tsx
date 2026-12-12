@@ -15,6 +15,7 @@ import type {
 } from '../types';
 import {
   DEFAULT_SETTINGS,
+  DUPLICATE_ENTRY_MESSAGE,
   fetchSnapshot,
   loadDemoSnapshot,
   loadSettings,
@@ -277,9 +278,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsSaving(true);
       setErrorMessage(null);
       try {
-        const next = await persistPurchase(settings, snapshot, input);
+        let duplicate = false;
+        const next = await persistPurchase(settings, snapshot, input, {
+          onDuplicate: () => {
+            duplicate = true;
+          },
+        });
         setSnapshot(next);
-        showToast('Compra registrada e estoque atualizado.');
+        showToast(duplicate ? DUPLICATE_ENTRY_MESSAGE : 'Compra registrada e estoque atualizado.');
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Erro ao registrar compra.');
         throw err;
@@ -295,9 +301,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setIsSaving(true);
       setErrorMessage(null);
       try {
-        const next = await persistSale(settings, snapshot, input);
+        let duplicate = false;
+        const next = await persistSale(settings, snapshot, input, {
+          onDuplicate: () => {
+            duplicate = true;
+          },
+        });
         setSnapshot(next);
-        showToast('Venda registrada e estoque atualizado.');
+        showToast(duplicate ? DUPLICATE_ENTRY_MESSAGE : 'Venda registrada e estoque atualizado.');
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Erro ao registrar venda.');
         throw err;

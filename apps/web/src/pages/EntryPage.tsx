@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -90,6 +90,12 @@ export function EntryPage() {
   const [ocrDone, setOcrDone] = useState(false);
 
   const [lines, setLines] = useState<DraftLine[]>([]);
+
+  // Idempotência: id do lançamento gerado uma vez por formulário e reaproveitado em
+  // reenvios (erro de rede, retry); só é renovado após sucesso ou limpeza do formulário.
+  const pendingEntryIdRef = useRef<string | null>(null);
+  // Guarda síncrona contra duplo clique/duplo submit enquanto um envio está em andamento.
+  const submittingRef = useRef(false);
 
   const [installments, setInstallments] = useState<DraftInstallment[]>([
     { key: 'inst_1', presetDays: 0, dataPrevista: getTodayISO(), valorPrevisto: 0 },
@@ -241,6 +247,7 @@ export function EntryPage() {
   }, [lines, mode, snapshot.basketItems, snapshot.products, totalAmount]);
 
   function switchMode(nextMode: 'venda' | 'compra') {
+    pendingEntryIdRef.current = null;
     setMode(nextMode);
     setOcrDone(false);
     setOcrError(null);
@@ -283,6 +290,8 @@ export function EntryPage() {
   }
 
   async function processPhotoFile(file: File) {
+    // Nova foto substitui o conteúdo do formulário: trata como um novo lançamento.
+    pendingEntryIdRef.current = null;
     setOcrError(null);
     setFormError(null);
     setIsExtracting(true);
@@ -376,6 +385,7 @@ export function EntryPage() {
   }
 
   async function handleDemoSimulateOcr() {
+    pendingEntryIdRef.current = null;
     setOcrError(null);
     setFormError(null);
     setIsExtracting(true);
@@ -636,87 +646,104 @@ export function EntryPage() {
       return;
     }
 
-    if (mode === 'compra') {
-      await recordPurchase({
-        data: date,
-        fornecedor: partyName.trim() || 'Fornecedor avulso',
-        observacao: notes.trim(),
-        origem: origin,
-        photoBase64: photo?.base64,
-        photoMimeType: photo?.mimeType,
-        items: validLines.map((l) => ({
-          produtoId: l.itemId,
-          produtoNome: l.itemNome,
-          quantidade: l.quantidade,
-          custoUnitario: l.valorUnitario,
-        })),
-      });
-    } else {
-      const isFiado = paymentMethod === 'fiado';
-      const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
-      let cleanInstallments =
-        isFiado && pending > 0.01
-          ? installments
-              .filter((inst) => inst.valorPrevisto > 0)
-              .map((inst) => ({
-                dataPrevista: inst.dataPrevista,
-                valorPrevisto: inst.valorPrevisto,
-              }))
-          : [];
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    if (!pendingEntryIdRef.current) {
+      pendingEntryIdRef.current = createId(mode === 'venda' ? 'vnd' : 'comp');
+    }
+    const entryId = pendingEntryIdRef.current;
 
-      if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
-        cleanInstallments = buildPresetInstallmentSchedule(
-          date,
-          installmentCount,
-          firstDueDays || 30,
-          pending
-        ).map((inst) => ({
-          dataPrevista: inst.dataPrevista,
-          valorPrevisto: inst.valorPrevisto,
-        }));
+    try {
+      if (mode === 'compra') {
+        await recordPurchase({
+          id: entryId,
+          data: date,
+          fornecedor: partyName.trim() || 'Fornecedor avulso',
+          observacao: notes.trim(),
+          origem: origin,
+          photoBase64: photo?.base64,
+          photoMimeType: photo?.mimeType,
+          items: validLines.map((l) => ({
+            produtoId: l.itemId,
+            produtoNome: l.itemNome,
+            quantidade: l.quantidade,
+            custoUnitario: l.valorUnitario,
+          })),
+        });
+      } else {
+        const isFiado = paymentMethod === 'fiado';
+        const pending = roundMoney(Math.max(0, totalAmount - initialPaid));
+        let cleanInstallments =
+          isFiado && pending > 0.01
+            ? installments
+                .filter((inst) => inst.valorPrevisto > 0)
+                .map((inst) => ({
+                  dataPrevista: inst.dataPrevista,
+                  valorPrevisto: inst.valorPrevisto,
+                }))
+            : [];
+
+        if (isFiado && pending > 0.01 && cleanInstallments.length === 0) {
+          cleanInstallments = buildPresetInstallmentSchedule(
+            date,
+            installmentCount,
+            firstDueDays || 30,
+            pending
+          ).map((inst) => ({
+            dataPrevista: inst.dataPrevista,
+            valorPrevisto: inst.valorPrevisto,
+          }));
+        }
+
+        const scheduleNoteParts: string[] = [];
+        if (installmentCount > 1 || firstDueDays > 0) {
+          const daysLabel = installments
+            .map((inst) =>
+              inst.presetDays === 'custom'
+                ? formatDateBR(inst.dataPrevista)
+                : inst.presetDays === 0
+                ? 'Hoje'
+                : `${inst.presetDays}d`
+            )
+            .join('/');
+          scheduleNoteParts.push(`${installments.length}x (${daysLabel})`);
+        }
+        const combinedNotes = [notes.trim(), ...scheduleNoteParts]
+          .filter(Boolean)
+          .join(' | ');
+
+        await recordSale({
+          id: entryId,
+          data: date,
+          clienteId: selectedClientId || undefined,
+          clienteNome: partyName.trim() || 'Consumidor Final',
+          clienteTelefone: partyPhone.trim(),
+          cidadeId: cityId,
+          cidade: selectedCityObj?.nome ?? '',
+          formaPagamento: paymentMethod,
+          valorPagoInicial: isFiado ? initialPaid : totalAmount,
+          observacao: combinedNotes,
+          origem: origin,
+          photoBase64: photo?.base64,
+          photoMimeType: photo?.mimeType,
+          items: validLines.map((l) => ({
+            tipo: l.tipo,
+            itemId: l.itemId,
+            itemNome: l.itemNome,
+            quantidade: l.quantidade,
+            precoUnitario: l.valorUnitario,
+          })),
+          parcelas: cleanInstallments,
+        });
       }
-
-      const scheduleNoteParts: string[] = [];
-      if (installmentCount > 1 || firstDueDays > 0) {
-        const daysLabel = installments
-          .map((inst) =>
-            inst.presetDays === 'custom'
-              ? formatDateBR(inst.dataPrevista)
-              : inst.presetDays === 0
-              ? 'Hoje'
-              : `${inst.presetDays}d`
-          )
-          .join('/');
-        scheduleNoteParts.push(`${installments.length}x (${daysLabel})`);
-      }
-      const combinedNotes = [notes.trim(), ...scheduleNoteParts]
-        .filter(Boolean)
-        .join(' | ');
-
-      await recordSale({
-        data: date,
-        clienteId: selectedClientId || undefined,
-        clienteNome: partyName.trim() || 'Consumidor Final',
-        clienteTelefone: partyPhone.trim(),
-        cidadeId: cityId,
-        cidade: selectedCityObj?.nome ?? '',
-        formaPagamento: paymentMethod,
-        valorPagoInicial: isFiado ? initialPaid : totalAmount,
-        observacao: combinedNotes,
-        origem: origin,
-        photoBase64: photo?.base64,
-        photoMimeType: photo?.mimeType,
-        items: validLines.map((l) => ({
-          tipo: l.tipo,
-          itemId: l.itemId,
-          itemNome: l.itemNome,
-          quantidade: l.quantidade,
-          precoUnitario: l.valorUnitario,
-        })),
-        parcelas: cleanInstallments,
-      });
+    } catch {
+      // Erro já exibido pelo AppContext; mantém o mesmo id para o reenvio ser idempotente.
+      return;
+    } finally {
+      submittingRef.current = false;
     }
 
+    pendingEntryIdRef.current = null;
     setActiveTab('history');
   }
 

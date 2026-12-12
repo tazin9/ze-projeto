@@ -383,6 +383,7 @@ export function mapBasketToRemote(basket: Basket, items: BasketItem[]): {
 export function mapPurchaseToRemote(input: NewPurchaseInput): RawRecord {
   return {
     purchase: {
+      id: input.id || undefined,
       data: input.data,
       fornecedor: input.fornecedor,
       observacao: input.observacao,
@@ -402,6 +403,7 @@ export function mapPurchaseToRemote(input: NewPurchaseInput): RawRecord {
 export function mapSaleToRemote(input: NewSaleInput): RawRecord {
   return {
     sale: {
+      id: input.id || undefined,
       data: input.data,
       cliente_id: input.clienteId || '',
       cliente_nome: input.clienteNome,
@@ -433,6 +435,8 @@ export function mapSaleToRemote(input: NewSaleInput): RawRecord {
 interface AppsScriptResponse extends RawRecord {
   ok: boolean;
   error?: string;
+  /** true quando o Apps Script reconheceu um reenvio de venda/compra já gravada. */
+  duplicate?: boolean;
   data?: RemoteSnapshotRaw;
   extracted?: OcrExtractionResult;
   companyName?: string;
@@ -539,13 +543,27 @@ export async function persistBasket(
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 
+export const DUPLICATE_ENTRY_MESSAGE =
+  'Este lançamento já tinha sido registrado. Nada foi gravado de novo.';
+
+export interface PersistEntryOptions {
+  /** Chamado quando o lançamento (mesmo id) já existia e nada foi gravado de novo. */
+  onDuplicate?: () => void;
+}
+
 export async function persistPurchase(
   settings: AppSettings,
   current: AppSnapshot,
-  input: NewPurchaseInput
+  input: NewPurchaseInput,
+  options: PersistEntryOptions = {}
 ): Promise<AppSnapshot> {
   if (settings.mode === 'demo') {
-    const compraId = createId('comp');
+    const compraId = input.id?.trim() || createId('comp');
+    // Idempotência: reenvio do mesmo lançamento não grava nem movimenta estoque de novo
+    if (current.purchases.some((p) => p.id === compraId)) {
+      options.onDuplicate?.();
+      return current;
+    }
     const newItems = input.items.map((item) => ({
       id: createId('ci'),
       compraId,
@@ -588,16 +606,23 @@ export async function persistPurchase(
     'recordPurchase',
     mapPurchaseToRemote(input)
   );
+  if (res.duplicate) options.onDuplicate?.();
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 
 export async function persistSale(
   settings: AppSettings,
   current: AppSnapshot,
-  input: NewSaleInput
+  input: NewSaleInput,
+  options: PersistEntryOptions = {}
 ): Promise<AppSnapshot> {
   if (settings.mode === 'demo') {
-    const vendaId = createId('vnd');
+    const vendaId = input.id?.trim() || createId('vnd');
+    // Idempotência: reenvio da mesma venda não grava nem baixa estoque de novo
+    if (current.sales.some((s) => s.id === vendaId)) {
+      options.onDuplicate?.();
+      return current;
+    }
     const applied = applySaleToProducts(
       current.products,
       input.items,
@@ -740,6 +765,7 @@ export async function persistSale(
   }
 
   const res = await postToAppsScript(settings, 'recordSale', mapSaleToRemote(input));
+  if (res.duplicate) options.onDuplicate?.();
   return mapRemoteSnapshotToApp(res.data ?? {});
 }
 
